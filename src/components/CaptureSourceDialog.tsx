@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Camera, MonitorUp, Mic, AppWindow, RefreshCw, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Camera, MonitorUp, Mic, AppWindow, RefreshCw, Plus, Gamepad2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import type { CaptureDevice } from '../types/studio'
 
@@ -28,12 +28,21 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
 
+  // Read the latest props through refs so the open-effect below only fires when
+  // the dialog actually opens. Depending on onRefresh/initialTab directly makes
+  // every parent re-render (inline arrow in App) reset the tab and re-fetch in a
+  // loop, which made the tab bar impossible to switch.
+  const onRefreshRef = useRef(onRefresh)
+  onRefreshRef.current = onRefresh
+  const initialTabRef = useRef(initialTab)
+  initialTabRef.current = initialTab
+
   useEffect(() => {
     if (!open) return
-    setTab(initialTab)
+    setTab(initialTabRef.current)
     setLoading(true)
-    void onRefresh().finally(() => setLoading(false))
-  }, [open, initialTab, onRefresh])
+    void onRefreshRef.current().finally(() => setLoading(false))
+  }, [open])
 
   const connect = async (device: CaptureDevice) => {
     setBusyId(device.id)
@@ -47,7 +56,9 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
     }
   }
 
-  const visible = devices.filter((device) => device.kind === tab)
+  const visible = devices
+    .filter((device) => device.kind === tab)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -60,12 +71,23 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
           {tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} />{label}</button>)}
         </div>
         <div className="capture-dialog-tools"><span>{visible.length} {tab === 'audio' ? 'inputs' : 'sources'} available</span><button onClick={() => { setLoading(true); void onRefresh().finally(() => setLoading(false)) }} disabled={loading}><RefreshCw size={14} className={loading ? 'spin' : ''} /> Refresh</button></div>
+        {tab === 'window' && (
+          <div className="capture-game-tip" role="note">
+            <Gamepad2 size={16} />
+            <div>
+              <b>Capturing a game?</b>
+              <span>Run it in <b>borderless windowed</b> mode — exclusive-fullscreen games can't be captured as a window. Borderless adds no meaningful latency on modern GPUs.</span>
+            </div>
+          </div>
+        )}
         <div className="capture-grid">
           {visible.map((device) => (
             <button className="capture-source" key={`${device.kind}-${device.id}`} disabled={busyId !== null} onClick={() => void connect(device)}>
-              {device.thumbnail ? <img src={device.thumbnail} alt="" /> : <div className="capture-device-icon">{tab === 'camera' ? <Camera size={28} /> : tab === 'audio' ? <Mic size={28} /> : <MonitorUp size={28} />}</div>}
+              {device.thumbnail
+                ? <span className="capture-thumb"><img src={device.thumbnail} alt="" />{device.appIcon && <img className="capture-app-icon" src={device.appIcon} alt="" />}</span>
+                : <div className="capture-device-icon">{tab === 'camera' ? <Camera size={28} /> : tab === 'audio' ? <Mic size={28} /> : <MonitorUp size={28} />}</div>}
               <span>{device.name}</span>
-              <small>{busyId === device.id ? 'Connecting…' : device.kind === 'window' ? 'Window capture' : device.kind === 'screen' ? 'Display + system audio' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
+              <small>{busyId === device.id ? 'Connecting…' : device.kind === 'window' ? 'Window capture · borderless for games' : device.kind === 'screen' ? 'Display + system audio' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
             </button>
           ))}
         </div>

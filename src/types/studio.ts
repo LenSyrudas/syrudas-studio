@@ -92,6 +92,8 @@ export interface CaptureDevice {
   name: string
   kind: 'screen' | 'window' | 'camera' | 'audio'
   thumbnail?: string
+  /** Application icon for window sources (native capture only). */
+  appIcon?: string
 }
 
 export interface EncoderSettings {

@@ -167,7 +167,8 @@ ipcMain.handle('syrudas:capture-sources', async () => {
     id: source.id,
     name: source.name,
     kind: source.id.startsWith('screen:') ? 'screen' : 'window',
-    thumbnail: source.thumbnail.toDataURL(),
+    thumbnail: source.thumbnail.isEmpty() ? undefined : source.thumbnail.toDataURL(),
+    appIcon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : undefined,
   }))
 })
 

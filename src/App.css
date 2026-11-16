@@ -562,6 +562,12 @@ kbd { min-width: 26px; height: 23px; display: inline-grid; place-items: center; 
 .capture-empty { padding: 35px 16px; color: #8e9b8e; text-align: center; }
 .capture-empty h3 { margin: 10px 0 4px; color: #e0e8dc; font-size: 14px; }
 .capture-empty p { max-width: 480px; margin: 0 auto 16px; font-size: 11px; line-height: 1.6; }
+.capture-thumb { position: relative; display: block; width: 100%; }
+.capture-source .capture-app-icon { position: absolute; right: 6px; bottom: 6px; width: 22px; height: 22px; padding: 2px; aspect-ratio: auto; object-fit: contain; border-radius: 5px; background: rgba(9, 13, 10, .78); box-shadow: 0 1px 4px rgba(0, 0, 0, .45); }
+.capture-game-tip { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 10px; padding: 9px 11px; color: #aab6a6; border: 1px solid #3d4a2e; border-radius: 6px; background: #1a2415; font-size: 10px; line-height: 1.55; }
+.capture-game-tip svg { flex: 0 0 auto; margin-top: 1px; color: var(--lime-soft); }
+.capture-game-tip b { color: #dbe5d2; font-weight: 600; }
+.capture-game-tip span { display: block; margin-top: 2px; }
 .spin { animation: emit-spin 1s linear infinite; }
 @keyframes emit-spin { to { transform: rotate(360deg); } }
 .workspace { grid-template-rows: 44px minmax(0, 1fr) 36px auto; }
