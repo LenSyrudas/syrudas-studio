@@ -1,0 +1,476 @@
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
+import path from 'node:path'
+import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { NativeEncoder } from './encoder.mjs'
+import { saveWebmReplay } from './replay.mjs'
+import { TwitchChatClient, updateTwitchChannel } from './platforms.mjs'
+import { BrowserSourceManager } from './browser-sources.mjs'
+import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
+import { RemoteControlServer } from './remote.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const encoder = new NativeEncoder() // capability probing and engine info
+// Per-platform encode sessions: destinations with distinct encoder overrides
+// each get their own NativeEncoder (FFmpeg scales/rate-shapes per session).
+const streamSessions = new Map()
+const MAX_STREAM_SESSIONS = 4
+const sessionName = (value) => {
+  const cleaned = String(value ?? 'main').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40)
+  return cleaned || 'main'
+}
+const getStreamSession = (id, create = false) => {
+  let session = streamSessions.get(id)
+  if (!session && create) {
+    if (streamSessions.size >= MAX_STREAM_SESSIONS) throw new Error(`At most ${MAX_STREAM_SESSIONS} parallel encoder sessions are supported — group destinations with matching settings`)
+    session = new NativeEncoder()
+    streamSessions.set(id, session)
+  }
+  return session
+}
+const killStreamSessions = () => { for (const session of streamSessions.values()) session.kill() }
+const recordingEncoder = new NativeEncoder()
+const verticalEncoder = new NativeEncoder()
+const authorizedRecordingPaths = new Map()
+const pendingRemoteCommands = new Map()
+let mainWindow = null
+let requestedCaptureId = ''
+const remote = new RemoteControlServer((action, payload) => new Promise((resolve, reject) => {
+  if (!mainWindow || mainWindow.isDestroyed()) { reject(new Error('The studio window is unavailable')); return }
+  const id = randomUUID()
+  const timeout = setTimeout(() => { pendingRemoteCommands.delete(id); reject(new Error('The studio did not respond in time')) }, 15_000)
+  pendingRemoteCommands.set(id, { resolve: (result) => { clearTimeout(timeout); resolve(result) }, reject })
+  mainWindow.webContents.send('syrudas:remote-command', { id, action, payload })
+}))
+ipcMain.on('syrudas:remote-response', (_event, response) => {
+  const pending = pendingRemoteCommands.get(String(response?.id ?? ''))
+  if (!pending) return
+  pendingRemoteCommands.delete(String(response.id))
+  pending.resolve(response.result ?? { ok: false, error: 'No response from the studio' })
+})
+const sendPlatform = (channel, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+}
+const cleanMessage = (message) => ({ ...message, author: String(message.author).slice(0, 80), text: String(message.text).slice(0, 500) })
+const twitchChat = new TwitchChatClient({
+  onStatus: (status) => sendPlatform('syrudas:platform-status', status),
+  onMessage: (message) => sendPlatform('syrudas:chat-message', cleanMessage(message)),
+  onAlert: (message) => sendPlatform('syrudas:chat-alert', cleanMessage(message)),
+})
+const browserSources = new BrowserSourceManager(
+  (frame) => sendPlatform('syrudas:browser-frame', frame),
+  (error) => sendPlatform('syrudas:browser-error', error),
+)
+
+function sendStatus(status, session = 'main') {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('syrudas:engine-status', { ...status, session })
+}
+
+function sendRecordingStatus(status) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('syrudas:recording-status', status)
+}
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1580,
+    height: 960,
+    minWidth: 1100,
+    minHeight: 700,
+    show: false,
+    backgroundColor: '#0d110f',
+    title: 'Syrudas',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: !app.isPackaged,
+    },
+  })
+  mainWindow.once('ready-to-show', () => mainWindow.show())
+  mainWindow.on('close', () => browserSources.dispose())
+  mainWindow.on('closed', () => { mainWindow = null; killStreamSessions() })
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
+}
+
+// One-time rename migration: carry the legacy "Emit Studio" profile (settings,
+// scenes, localStorage) into the new Syrudas userData directory. Electron may
+// already have created the new directory, so merge entry by entry instead of
+// renaming the directory itself.
+try {
+  const legacyUserData = path.join(app.getPath('appData'), 'emit-studio')
+  const currentUserData = app.getPath('userData')
+  if (currentUserData !== legacyUserData && fs.existsSync(legacyUserData)) {
+    fs.mkdirSync(currentUserData, { recursive: true })
+    for (const entry of fs.readdirSync(legacyUserData)) {
+      const from = path.join(legacyUserData, entry)
+      const to = path.join(currentUserData, entry)
+      if (!fs.existsSync(to)) fs.renameSync(from, to)
+    }
+    if (fs.readdirSync(legacyUserData).length === 0) fs.rmdirSync(legacyUserData)
+  }
+} catch (error) { console.warn('Legacy profile migration skipped:', error instanceof Error ? error.message : error) }
+
+const singleInstance = app.requestSingleInstanceLock()
+if (!singleInstance) app.quit()
+else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(() => {
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      callback(permission === 'media' || permission === 'display-capture')
+    })
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 180 } })
+        const selected = sources.find((source) => source.id === requestedCaptureId)
+        const primary = selected ?? sources.find((source) => source.id.startsWith('screen:')) ?? sources[0]
+        requestedCaptureId = ''
+        if (!primary) throw new Error('No capture sources are available')
+        callback({ video: primary, audio: primary.id.startsWith('screen:') ? 'loopback' : undefined })
+      } catch {
+        requestedCaptureId = ''
+        callback({})
+      }
+    })
+    createWindow()
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+  })
+}
+
+app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+
+ipcMain.handle('syrudas:engine-info', async () => ({
+  native: true,
+  platform: process.platform,
+  encoder: 'Hardware H.264 / AAC · Auto detect',
+  version: app.getVersion(),
+  ...await encoder.getCapabilities(),
+}))
+
+ipcMain.handle('syrudas:capture-sources', async () => {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen', 'window'],
+    thumbnailSize: { width: 480, height: 270 },
+    fetchWindowIcons: true,
+  })
+  return sources.map((source) => ({
+    id: source.id,
+    name: source.name,
+    kind: source.id.startsWith('screen:') ? 'screen' : 'window',
+    thumbnail: source.thumbnail.toDataURL(),
+  }))
+})
+
+ipcMain.handle('syrudas:capture-select', async (_event, id) => {
+  requestedCaptureId = String(id ?? '').slice(0, 200)
+  return { ok: true }
+})
+
+function sanitizeMultitrackTracks(input) {
+  return input
+    .map((track) => ({
+      width: Math.max(160, Math.min(3840, Math.round(Number(track?.width) || 0))),
+      height: Math.max(90, Math.min(2160, Math.round(Number(track?.height) || 0))),
+      fps: track?.fps === 60 ? 60 : 30,
+      bitrate: Math.max(1, Math.min(10, Number(track?.bitrate) || 4)),
+    }))
+    .filter((track) => track.width > 0 && track.height > 0)
+}
+
+function sanitizeStreamConfig(config) {
+  const tracks = sanitizeMultitrackTracks(Array.isArray(config?.multitrack?.tracks) ? config.multitrack.tracks.slice(0, 5) : [])
+  return {
+    resolution: config?.resolution,
+    fps: config?.fps,
+    bitrate: config?.bitrate,
+    audioBitrate: config?.audioBitrate,
+    hasAudio: config?.hasAudio !== false,
+    autoReconnect: config?.autoReconnect !== false,
+    videoEncoder: config?.videoEncoder,
+    qualityPreset: config?.qualityPreset,
+    rateControl: config?.rateControl,
+    keyframeInterval: config?.keyframeInterval,
+    streamCodec: ['hevc', 'av1'].includes(config?.streamCodec) ? config.streamCodec : 'h264',
+    ...(tracks.length ? { multitrack: { tracks } } : {}),
+    destinations: Array.isArray(config?.destinations) ? config.destinations.map((item) => ({
+      id: String(item?.id ?? item?.name ?? '').slice(0, 80),
+      name: String(item?.name ?? '').slice(0, 80),
+      serverUrl: String(item?.serverUrl ?? '').slice(0, 2048),
+      streamKey: String(item?.streamKey ?? '').slice(0, 2048),
+    })) : [],
+  }
+}
+
+ipcMain.handle('syrudas:engine-start', async (_event, config) => {
+  try {
+    const session = sessionName(config?.session)
+    const engine = getStreamSession(session, true)
+    return await engine.start(sanitizeStreamConfig(config), (status) => sendStatus(status, session))
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The native encoder could not start' }
+  }
+})
+
+ipcMain.handle('syrudas:engine-chunk', async (_event, sessionId, chunk) => {
+  try {
+    const engine = getStreamSession(sessionName(sessionId))
+    if (!engine) throw new Error('The encoder session is not running')
+    await engine.writeChunk(chunk)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Frame delivery failed' }
+  }
+})
+
+ipcMain.handle('syrudas:engine-stop', async (_event, sessionId) => {
+  try {
+    const engine = getStreamSession(sessionName(sessionId))
+    if (!engine) return { ok: true }
+    const result = await engine.stop()
+    if (!engine.running) streamSessions.delete(sessionName(sessionId))
+    return result
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The encoder could not stop cleanly' }
+  }
+})
+
+ipcMain.handle('syrudas:engine-reconnect', async (_event, id, sessionId) => {
+  try {
+    const engine = getStreamSession(sessionName(sessionId))
+    if (!engine) return { ok: false, error: 'The encoder session is not running' }
+    return await engine.reconnectDestination(String(id ?? '').slice(0, 80))
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The destination could not reconnect' }
+  }
+})
+
+// Vertical track (Aitum-style portrait canvas) — an independent encoder session
+// with its own destinations, status channel, and reconnect control.
+const sendVerticalStatus = (status) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('syrudas:vertical-status', status)
+}
+
+ipcMain.handle('syrudas:vertical-start', async (_event, config) => {
+  try {
+    return await verticalEncoder.start(sanitizeStreamConfig(config), sendVerticalStatus)
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The vertical encoder could not start' }
+  }
+})
+
+ipcMain.handle('syrudas:vertical-chunk', async (_event, chunk) => {
+  try {
+    await verticalEncoder.writeChunk(chunk)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Vertical frame delivery failed' }
+  }
+})
+
+ipcMain.handle('syrudas:vertical-stop', async () => {
+  try {
+    return await verticalEncoder.stop()
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The vertical encoder could not stop cleanly' }
+  }
+})
+
+ipcMain.handle('syrudas:vertical-reconnect', async (_event, id) => {
+  try {
+    return await verticalEncoder.reconnectDestination(String(id ?? '').slice(0, 80))
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The vertical destination could not reconnect' }
+  }
+})
+
+ipcMain.handle('syrudas:recording-choose', async (_event, requestedFormat) => {
+  const format = ['mkv', 'flv', 'mp4'].includes(requestedFormat) ? requestedFormat : 'mkv'
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Choose recording destination',
+    defaultPath: path.join(app.getPath('videos'), `Syrudas recording ${stamp}.${format}`),
+    filters: [{ name: `${format.toUpperCase()} video`, extensions: [format] }],
+    properties: ['createDirectory', 'showOverwriteConfirmation'],
+  })
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+  const token = randomUUID()
+  authorizedRecordingPaths.set(token, result.filePath)
+  return { ok: true, token, path: result.filePath, format }
+})
+
+ipcMain.handle('syrudas:recording-start', async (_event, config) => {
+  try {
+    const token = String(config?.recordingToken ?? '')
+    const filePath = authorizedRecordingPaths.get(token)
+    if (!filePath) throw new Error('Choose a recording location with the native file picker')
+    const format = ['mkv', 'flv', 'mp4'].includes(config?.format) ? config.format : 'mkv'
+    return await recordingEncoder.start({
+      resolution: config?.resolution,
+      fps: config?.fps,
+      bitrate: config?.bitrate,
+      audioBitrate: config?.audioBitrate,
+      hasAudio: config?.hasAudio !== false,
+      autoReconnect: false,
+      videoEncoder: config?.videoEncoder,
+      qualityPreset: config?.qualityPreset,
+      rateControl: config?.rateControl,
+      keyframeInterval: config?.keyframeInterval,
+      destinations: [],
+      localRecording: { path: filePath, format },
+    }, (status) => {
+      const file = status.recording
+      sendRecordingStatus({ ...status, ...file, recording: file, state: file?.state === 'error' ? 'error' : status.state })
+    })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The recording encoder could not start' }
+  }
+})
+
+ipcMain.handle('syrudas:recording-chunk', async (_event, chunk) => {
+  try {
+    await recordingEncoder.writeChunk(chunk)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Recording frame delivery failed' }
+  }
+})
+
+ipcMain.handle('syrudas:recording-stop', async () => {
+  try {
+    return await recordingEncoder.stop()
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The recording could not be finalized' }
+  }
+})
+
+ipcMain.handle('syrudas:recording-reveal', async (_event, requestedPath) => {
+  const filePath = String(requestedPath || recordingEncoder.recordingStatus?.path || '')
+  if (!filePath || ![...authorizedRecordingPaths.values()].includes(filePath)) return { ok: false, error: 'This recording is not available in the current session' }
+  shell.showItemInFolder(filePath)
+  return { ok: true }
+})
+
+ipcMain.handle('syrudas:replay-save', async (_event, chunk, durationSeconds) => {
+  try {
+    const data = Buffer.from(chunk ?? [])
+    if (!data.length || data.length > 512 * 1024 * 1024) throw new Error('Replay must contain between 1 byte and 512 MB')
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save instant replay',
+      defaultPath: path.join(app.getPath('videos'), `Syrudas replay ${new Date().toISOString().replace(/[:.]/g, '-')}.webm`),
+      filters: [{ name: 'WebM replay', extensions: ['webm'] }],
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    })
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+    await saveWebmReplay({ data, destination: result.filePath, durationSeconds, tempRoot: app.getPath('temp') })
+    return { ok: true, path: result.filePath }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Replay could not be saved' }
+  }
+})
+
+ipcMain.handle('syrudas:project-export', async (_event, content) => {
+  try {
+    const result = await dialog.showSaveDialog(mainWindow, { title: 'Export portable Syrudas project', defaultPath: path.join(app.getPath('documents'), `Syrudas project ${new Date().toISOString().slice(0, 10)}.syrudas.json`), filters: [{ name: 'Syrudas project', extensions: ['json'] }], properties: ['createDirectory', 'showOverwriteConfirmation'] })
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+    return await saveProjectText(result.filePath, content)
+  } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Project export failed' } }
+})
+ipcMain.handle('syrudas:project-import', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, { title: 'Import project, OBS collection, or extension', filters: [{ name: 'Syrudas and OBS JSON', extensions: ['json'] }], properties: ['openFile'] })
+    if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true }
+    const filePath = result.filePaths[0]
+    const content = await readProjectText(filePath)
+    const raw = JSON.parse(content)
+    const assets = raw?.format === 'syrudas-project' || raw?.format === 'syrudas-extension' ? {} : await readObsAssets(filePath, raw)
+    return { ok: true, path: filePath, content, assets }
+  } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Project import failed' } }
+})
+ipcMain.handle('syrudas:remote-start', async () => {
+  try { return await remote.start() } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Remote control could not start' } }
+})
+ipcMain.handle('syrudas:remote-stop', async () => remote.stop())
+ipcMain.on('syrudas:remote-event', (_event, message) => {
+  const type = String(message?.type ?? '').slice(0, 60)
+  if (!/^[a-z0-9._-]+$/i.test(type)) return
+  let data = {}
+  try {
+    data = JSON.parse(JSON.stringify(message?.data ?? {}))
+    if (JSON.stringify(data).length > 4096) data = {}
+  } catch { data = {} }
+  remote.emitEvent(type, data)
+})
+ipcMain.handle('syrudas:clipboard-write', (_event, value) => {
+  if (typeof value !== 'string' || value.length > 16_384) return { ok: false, error: 'Invalid clipboard text' }
+  clipboard.writeText(value)
+  return { ok: true }
+})
+ipcMain.handle('syrudas:open-external', async (_event, value) => {
+  try {
+    const target = new URL(String(value ?? ''))
+    const loopback = target.hostname === '127.0.0.1' || target.hostname === 'localhost'
+    if (!(target.protocol === 'https:' || (target.protocol === 'http:' && loopback))) return { ok: false, error: 'Only https or loopback URLs can be opened' }
+    await shell.openExternal(target.toString())
+    return { ok: true }
+  } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'The link could not be opened' } }
+})
+
+ipcMain.handle('syrudas:browser-open', async (_event, config) => {
+  try { return await browserSources.open(config) } catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'Browser source could not open' } }
+})
+ipcMain.handle('syrudas:browser-close', async (_event, id) => browserSources.close(id))
+
+ipcMain.handle('syrudas:twitch-connect', async (_event, config) => {
+  try {
+    return twitchChat.connect({
+      channel: String(config?.channel ?? '').slice(0, 30),
+      login: String(config?.login ?? '').slice(0, 30),
+      token: String(config?.token ?? '').slice(0, 2048),
+    })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Twitch chat could not connect' }
+  }
+})
+ipcMain.handle('syrudas:twitch-disconnect', async () => { twitchChat.disconnect(); return { ok: true } })
+ipcMain.handle('syrudas:twitch-update-channel', async (_event, config) => {
+  try {
+    return await updateTwitchChannel({
+      token: String(config?.token ?? '').slice(0, 2048),
+      clientId: String(config?.clientId ?? '').slice(0, 100),
+      broadcasterId: String(config?.broadcasterId ?? '').slice(0, 30),
+      title: String(config?.title ?? '').slice(0, 141),
+      gameId: String(config?.gameId ?? '').slice(0, 30),
+    })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Twitch channel update failed' }
+  }
+})
+
+const hotkeyActions = new Set(['transition', 'record', 'stream', 'mute', 'scene-1', 'scene-2', 'scene-3', 'scene-4', 'scene-5', 'scene-6', 'scene-7', 'scene-8', 'scene-9'])
+ipcMain.handle('syrudas:hotkeys-update', async (_event, config) => {
+  globalShortcut.unregisterAll()
+  const failures = []
+  for (const [action, accelerator] of Object.entries(config ?? {})) {
+    if (!hotkeyActions.has(action) || typeof accelerator !== 'string' || !accelerator || accelerator.length > 60) continue
+    try {
+      const registered = globalShortcut.register(accelerator, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('syrudas:hotkey', action)
+      })
+      if (!registered) failures.push(action)
+    } catch {
+      failures.push(action)
+    }
+  }
+  return { ok: failures.length === 0, failures }
+})
+app.on('will-quit', () => globalShortcut.unregisterAll())

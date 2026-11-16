@@ -1,0 +1,84 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('syrudasNative', {
+  getInfo: () => ipcRenderer.invoke('syrudas:engine-info'),
+  start: (config) => ipcRenderer.invoke('syrudas:engine-start', config),
+  sendChunk: (chunk, session) => ipcRenderer.invoke('syrudas:engine-chunk', session, chunk),
+  stop: (session) => ipcRenderer.invoke('syrudas:engine-stop', session),
+  reconnectDestination: (id, session) => ipcRenderer.invoke('syrudas:engine-reconnect', id, session),
+  startVertical: (config) => ipcRenderer.invoke('syrudas:vertical-start', config),
+  sendVerticalChunk: (chunk) => ipcRenderer.invoke('syrudas:vertical-chunk', chunk),
+  stopVertical: () => ipcRenderer.invoke('syrudas:vertical-stop'),
+  reconnectVerticalDestination: (id) => ipcRenderer.invoke('syrudas:vertical-reconnect', id),
+  onVerticalStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:vertical-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:vertical-status', wrapped)
+  },
+  chooseRecordingFile: (format) => ipcRenderer.invoke('syrudas:recording-choose', format),
+  startRecording: (config) => ipcRenderer.invoke('syrudas:recording-start', config),
+  sendRecordingChunk: (chunk) => ipcRenderer.invoke('syrudas:recording-chunk', chunk),
+  stopRecording: () => ipcRenderer.invoke('syrudas:recording-stop'),
+  revealRecording: (path) => ipcRenderer.invoke('syrudas:recording-reveal', path),
+  saveReplay: (chunk, durationSeconds) => ipcRenderer.invoke('syrudas:replay-save', chunk, durationSeconds),
+  connectTwitch: (config) => ipcRenderer.invoke('syrudas:twitch-connect', config),
+  disconnectTwitch: () => ipcRenderer.invoke('syrudas:twitch-disconnect'),
+  updateTwitchChannel: (config) => ipcRenderer.invoke('syrudas:twitch-update-channel', config),
+  onPlatformStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:platform-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:platform-status', wrapped)
+  },
+  onChatMessage: (listener) => {
+    const wrapped = (_event, message) => listener(message)
+    ipcRenderer.on('syrudas:chat-message', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:chat-message', wrapped)
+  },
+  onChatAlert: (listener) => {
+    const wrapped = (_event, message) => listener(message)
+    ipcRenderer.on('syrudas:chat-alert', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:chat-alert', wrapped)
+  },
+  openBrowserSource: (config) => ipcRenderer.invoke('syrudas:browser-open', config),
+  closeBrowserSource: (id) => ipcRenderer.invoke('syrudas:browser-close', id),
+  onBrowserFrame: (listener) => {
+    const wrapped = (_event, frame) => listener(frame)
+    ipcRenderer.on('syrudas:browser-frame', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:browser-frame', wrapped)
+  },
+  onBrowserError: (listener) => {
+    const wrapped = (_event, error) => listener(error)
+    ipcRenderer.on('syrudas:browser-error', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:browser-error', wrapped)
+  },
+  exportProject: (content) => ipcRenderer.invoke('syrudas:project-export', content),
+  importProject: () => ipcRenderer.invoke('syrudas:project-import'),
+  startRemote: () => ipcRenderer.invoke('syrudas:remote-start'),
+  stopRemote: () => ipcRenderer.invoke('syrudas:remote-stop'),
+  sendRemoteEvent: (type, data) => ipcRenderer.send('syrudas:remote-event', { type, data }),
+  copyText: (value) => ipcRenderer.invoke('syrudas:clipboard-write', value),
+  openExternal: (url) => ipcRenderer.invoke('syrudas:open-external', url),
+  onRemoteCommand: (listener) => {
+    const wrapped = (_event, command) => listener(command, (result) => ipcRenderer.send('syrudas:remote-response', { id: command.id, result }))
+    ipcRenderer.on('syrudas:remote-command', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:remote-command', wrapped)
+  },
+  getCaptureSources: () => ipcRenderer.invoke('syrudas:capture-sources'),
+  selectCaptureSource: (id) => ipcRenderer.invoke('syrudas:capture-select', id),
+  updateHotkeys: (config) => ipcRenderer.invoke('syrudas:hotkeys-update', config),
+  onHotkey: (listener) => {
+    const wrapped = (_event, action) => listener(action)
+    ipcRenderer.on('syrudas:hotkey', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:hotkey', wrapped)
+  },
+  onStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:engine-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:engine-status', wrapped)
+  },
+  onRecordingStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:recording-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:recording-status', wrapped)
+  },
+})

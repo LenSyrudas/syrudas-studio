@@ -1,0 +1,331 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import ffmpegStatic from 'ffmpeg-static'
+import { multitrackArguments, probeEncoders, selectEncoder, videoArguments } from './encoders.mjs'
+import { DestinationOutputManager } from './outputs.mjs'
+import { writeToChildStdin } from './stream-write.mjs'
+
+const activeStates = new Set(['starting', 'live', 'stopping'])
+
+/**
+ * Resolve the FFmpeg executable: SYRUDAS_FFMPEG_PATH lets advanced users point at
+ * a newer build (FFmpeg 7.1+ unlocks Enhanced-RTMP multitrack for Twitch
+ * Enhanced Broadcasting); otherwise the bundled binary is used.
+ */
+export function resolveFfmpegExecutable() {
+  const override = String(process.env.SYRUDAS_FFMPEG_PATH ?? '').trim()
+  if (override && existsSync(override)) return override
+  return ffmpegStatic?.replace('app.asar', 'app.asar.unpacked')
+}
+
+/** Supported output resolutions in landscape and portrait (Aitum-style vertical track). */
+const SUPPORTED_RESOLUTIONS = new Set([
+  '3840x2160', '2560x1440', '1920x1080', '1280x720',
+  '2160x3840', '1440x2560', '1080x1920', '720x1280',
+])
+
+export function normalizeResolution(value) {
+  const resolution = String(value || '1920x1080')
+  if (!SUPPORTED_RESOLUTIONS.has(resolution)) throw new Error('Unsupported output resolution')
+  const [width, height] = resolution.split('x').map(Number)
+  return { width, height, resolution }
+}
+
+function sanitizeDestination(destination, allowFile) {
+  const serverUrl = String(destination?.serverUrl ?? '').trim()
+  const streamKey = String(destination?.streamKey ?? '').trim()
+  const protocolValid = /^rtmps?:\/\//i.test(serverUrl) || (allowFile && /^file:\/\//i.test(serverUrl))
+  if (!protocolValid) throw new Error('Every destination needs a valid RTMP or RTMPS URL')
+  if (/[|\[\]\r\n]/.test(serverUrl) || /[|\[\]\r\n]/.test(streamKey)) throw new Error('Destination contains unsupported characters')
+  if (!allowFile && !streamKey) throw new Error(`${destination.name || 'Destination'} needs a stream key`)
+  const normalizedServer = allowFile && /^file:\/\//i.test(serverUrl) ? fileURLToPath(serverUrl).replace(/\\/g, '/') : serverUrl.replace(/\/$/, '')
+  return {
+    id: String(destination.id || destination.name || 'Output'),
+    name: String(destination.name || 'Output'),
+    url: `${normalizedServer}${streamKey ? `/${streamKey}` : ''}`,
+    streamKey,
+    kind: allowFile && /^file:\/\//i.test(serverUrl) ? 'file' : 'rtmp',
+    format: 'flv',
+  }
+}
+
+export class NativeEncoder {
+  constructor() {
+    this.process = null
+    this.state = 'stopped'
+    this.stopping = false
+    this.secrets = []
+    this.lastLog = ''
+    this.exitPromise = null
+    this.capabilitiesPromise = null
+    this.encoderStatus = {}
+    this.lastTelemetry = {}
+    this.destinationHealth = []
+    this.destinationNames = []
+    this.onStatus = null
+    this.outputManager = null
+    this.recordingStatus = null
+  }
+
+  get running() {
+    return Boolean(this.process && activeStates.has(this.state))
+  }
+
+  getCapabilities() {
+    const executable = resolveFfmpegExecutable()
+    if (!executable) throw new Error('The bundled FFmpeg binary is unavailable')
+    if (!this.capabilitiesPromise) this.capabilitiesPromise = probeEncoders(executable)
+    return this.capabilitiesPromise
+  }
+
+  emitStatus(patch = {}) {
+    const status = {
+      ...this.encoderStatus,
+      ...this.lastTelemetry,
+      ...patch,
+      outputs: this.destinationNames,
+      destinationHealth: this.destinationHealth,
+      ...(this.recordingStatus ? { recording: this.recordingStatus } : {}),
+    }
+    this.lastTelemetry = status
+    this.onStatus?.(status)
+  }
+
+  async finalizeRecording(state = 'stopped') {
+    if (!this.recordingStatus || this.recordingStatus.finalized) return this.recordingStatus ?? undefined
+    const fileOutput = this.outputManager?.snapshot().find((output) => output.kind === 'file')
+    const outputFailed = fileOutput?.state === 'error' || fileOutput?.state === 'offline'
+    try {
+      const info = await stat(this.recordingStatus.path)
+      const failed = state === 'error' || outputFailed || info.size === 0
+      this.recordingStatus = {
+        ...this.recordingStatus,
+        state: failed ? 'error' : state,
+        bytes: info.size,
+        message: failed ? fileOutput?.lastError ?? (info.size === 0 ? 'The recording is empty' : 'The recording did not finalize cleanly') : undefined,
+        finalized: true,
+      }
+    } catch {
+      this.recordingStatus = { ...this.recordingStatus, state: 'error', message: fileOutput?.lastError ?? 'The recording file could not be finalized', finalized: true }
+    }
+    this.emitStatus({ recording: this.recordingStatus })
+    return this.recordingStatus
+  }
+
+  async start(config, onStatus) {
+    if (this.running) throw new Error('The native encoder is already running')
+    const allowFile = process.env.SYRUDAS_ENCODER_TEST === '1'
+    const remoteDestinations = (config.destinations ?? []).slice(0, 8).map((item) => sanitizeDestination(item, allowFile))
+    const local = config.localRecording
+    let localDestination = null
+    if (local) {
+      const requestedPath = String(local.path ?? '')
+      const format = ['mkv', 'flv', 'mp4'].includes(local.format) ? local.format : 'mkv'
+      if (!path.isAbsolute(requestedPath)) throw new Error('Choose an absolute recording path')
+      const filePath = path.resolve(requestedPath)
+      if (path.extname(filePath).toLowerCase() !== `.${format}`) throw new Error(`Choose an absolute .${format} recording path`)
+      localDestination = { id: '__local_recording__', name: 'Local recording', url: filePath, kind: 'file', format, streamKey: '' }
+      this.recordingStatus = { state: 'starting', path: filePath, format, bytes: 0 }
+    } else {
+      this.recordingStatus = null
+    }
+    const destinations = localDestination ? [localDestination] : remoteDestinations
+    if (!destinations.length) throw new Error('Enable at least one destination')
+    const { width, height } = normalizeResolution(config.resolution)
+    const fps = config.fps === 60 ? 60 : 30
+    const bitrate = Math.max(2, Math.min(80, Number(config.bitrate) || 12))
+    const audioBitrate = Math.max(96, Math.min(320, Number(config.audioBitrate) || 192))
+    const executable = resolveFfmpegExecutable()
+    if (!executable) throw new Error('The bundled FFmpeg binary is unavailable')
+    const capabilities = await this.getCapabilities()
+    const selected = selectEncoder(capabilities, config.videoEncoder)
+    const requestedCodec = String(config.streamCodec ?? 'h264').toLowerCase()
+    const streamCodec = requestedCodec === 'hevc' || requestedCodec === 'av1' ? requestedCodec : 'h264'
+    if (streamCodec === 'hevc' && !selected.hevc) throw new Error(`${selected.name} cannot encode HEVC on this PC. Choose H.264 or update the GPU driver.`)
+    if (streamCodec === 'av1' && !selected.av1) throw new Error(`${selected.name} cannot encode AV1 on this PC. AV1 hardware encoding needs an RTX 40-series, RX 7000-series, or Intel Arc GPU or newer.`)
+    const qualityPreset = ['quality', 'balanced', 'low-latency'].includes(config.qualityPreset) ? config.qualityPreset : 'quality'
+    const rateControl = 'CBR'
+    const keyframeInterval = Math.max(1, Math.min(4, Math.round(Number(config.keyframeInterval) || 2)))
+
+    // Twitch Enhanced Broadcasting: several quality encodes are muxed as one
+    // Enhanced-RTMP multitrack connection straight to the Twitch ingest URL —
+    // the per-destination pipe fan-out cannot carry multiple video tracks.
+    const multitrackTracks = Array.isArray(config.multitrack?.tracks) && config.multitrack.tracks.length ? config.multitrack.tracks : null
+    if (multitrackTracks) {
+      if (localDestination) throw new Error('Enhanced Broadcasting applies to Twitch destinations, not local recordings')
+      if (remoteDestinations.length !== 1) throw new Error('Enhanced Broadcasting sessions publish exactly one destination')
+      if (streamCodec !== 'h264') throw new Error('Enhanced Broadcasting publishes H.264 tracks only')
+      if (!capabilities.multitrack) throw new Error('Enhanced Broadcasting needs FFmpeg 7.1 or newer. Set SYRUDAS_FFMPEG_PATH to a current FFmpeg build to enable it.')
+    }
+
+    this.encoderStatus = { encoderId: selected.id, encoderName: selected.name, hardware: true, qualityPreset, rateControl, keyframeInterval, streamCodec: streamCodec === 'hevc' ? 'HEVC' : streamCodec === 'av1' ? 'AV1' : 'H.264', ...(multitrackTracks ? { multitrack: multitrackTracks.length } : {}) }
+
+    this.onStatus = onStatus
+    this.destinationNames = remoteDestinations.map((item) => item.name)
+    this.destinationHealth = []
+    this.lastTelemetry = {}
+    this.secrets = remoteDestinations.map((item) => item.streamKey).filter(Boolean)
+    this.stopping = false
+    this.lastLog = ''
+    this.state = 'starting'
+    this.outputManager = null
+    let args
+    if (multitrackTracks) {
+      const target = remoteDestinations[0]
+      args = [
+        '-hide_banner', '-loglevel', 'info', '-nostdin',
+        '-fflags', '+genpts', '-f', 'webm', '-i', 'pipe:0',
+        ...multitrackArguments({ tracks: multitrackTracks, encoderId: selected.id, qualityPreset, keyframeInterval, audioBitrate }),
+        '-bsf:v', 'dump_extra', '-f', 'flv', target.url,
+      ]
+      this.destinationHealth = [{ id: target.id, name: target.name, state: 'connecting', attempt: 1 }]
+    } else {
+      this.outputManager = new DestinationOutputManager({
+        executable,
+        destinations,
+        autoReconnect: config.autoReconnect !== false,
+        redact: (value) => this.redact(value),
+        onHealth: (health) => {
+          this.destinationHealth = localDestination ? [] : health
+          if (this.recordingStatus && !this.recordingStatus.finalized) {
+            const output = health.find((item) => item.id === '__local_recording__')
+            if (output) this.recordingStatus = { ...this.recordingStatus, state: output.state === 'offline' ? 'error' : output.state, bytes: output.bytes, message: output.lastError }
+          }
+          this.emitStatus()
+        },
+      })
+      args = [
+        '-hide_banner', '-loglevel', 'info', '-nostdin',
+        '-fflags', '+genpts', '-f', 'webm', '-i', 'pipe:0',
+        '-map', '0:v:0', '-map', '0:a:0?',
+        '-vf', `scale=${width}:${height}`,
+        ...videoArguments(selected.id, qualityPreset, streamCodec),
+        '-b:v', `${bitrate}M`, '-maxrate', `${bitrate}M`, '-bufsize', `${bitrate * 2}M`,
+        '-r', String(fps), '-g', String(fps * keyframeInterval),
+        '-c:a', 'aac', '-b:a', `${audioBitrate}k`, '-ar', '48000', '-ac', '2',
+        '-bsf:v', 'dump_extra', '-flush_packets', '1', '-f', 'mpegts', '-mpegts_flags', 'resend_headers', 'pipe:1',
+      ]
+    }
+
+    this.emitStatus({ state: 'starting', message: `${localDestination ? 'Recording' : 'Starting'} with ${selected.name}` })
+    const child = spawn(executable, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    this.process = child
+    child.stdout.on('data', (chunk) => this.outputManager?.write(chunk))
+    this.exitPromise = new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
+        void (async () => {
+          const wasStopping = this.stopping
+          const cleanExit = code === 0 || (wasStopping && signal === 'SIGTERM')
+          this.process = null
+          this.state = cleanExit ? 'stopped' : 'error'
+          await this.outputManager?.stop()
+          const recording = await this.finalizeRecording(cleanExit ? 'stopped' : 'error')
+          const detail = this.lastLog.split('\n').filter(Boolean).slice(-3).join(' ')
+          this.emitStatus({
+            state: this.state,
+            code,
+            signal,
+            recording,
+            message: cleanExit ? `${selected.name} stopped` : `${selected.name} exited (` + (code ?? signal) + ')' + (detail ? ': ' + detail : ''),
+          })
+          this.secrets = []
+          resolve()
+        })()
+      })
+    })
+
+    child.stderr.on('data', (chunk) => {
+      const text = this.redact(chunk.toString())
+      this.lastLog = (this.lastLog + '\n' + text).slice(-6000)
+      const stats = [...this.lastLog.matchAll(/frame=\s*(\d+).*?fps=\s*([\d.]+).*?bitrate=\s*(\S+).*?speed=\s*([\d.]+)x/gs)].at(-1)
+      if (stats && Number(stats[1]) > 0 && this.state !== 'stopping') {
+        this.state = 'live'
+        if (multitrackTracks) this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'live' }))
+        this.emitStatus({ state: 'live', frame: Number(stats[1]), fps: Number(stats[2]), bitrate: stats[3], speed: Number(stats[4]), message: localDestination ? `${selected.name} is recording` : multitrackTracks ? `${selected.name} is publishing ${multitrackTracks.length} encodes` : `${selected.name} is publishing` })
+      }
+    })
+
+    child.on('error', (error) => {
+      this.state = 'error'
+      if (multitrackTracks) this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'offline', lastError: error.message }))
+      this.emitStatus({ state: 'error', message: this.redact(error.message) })
+    })
+
+    this.outputManager?.start()
+    try {
+      await new Promise((resolve, reject) => {
+        const onSpawn = () => { cleanup(); resolve() }
+        const onError = (error) => { cleanup(); reject(error) }
+        const timer = setTimeout(() => { cleanup(); reject(new Error('FFmpeg did not start within 5 seconds')) }, 5000)
+        const cleanup = () => { clearTimeout(timer); child.off('spawn', onSpawn); child.off('error', onError) }
+        child.once('spawn', onSpawn)
+        child.once('error', onError)
+      })
+    } catch (error) {
+      this.outputManager?.kill()
+      this.kill()
+      throw error
+    }
+    return { ok: true, ...this.encoderStatus, pid: child.pid, outputs: this.destinationNames, ...(this.recordingStatus ? { recording: this.recordingStatus } : {}) }
+  }
+
+  async writeChunk(chunk) {
+    const child = this.process
+    if (!child || !this.running || this.stopping) throw new Error('The native encoder is not accepting frames')
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    if (!buffer.length) return
+    await writeToChildStdin(child, buffer)
+  }
+
+  async reconnectDestination(id) {
+    if (!this.running) return { ok: false, error: 'The native stream is not running' }
+    if (!this.outputManager) return { ok: false, error: 'Enhanced Broadcasting sessions publish one multitrack connection — stop and go live again to reconnect' }
+    const ok = this.outputManager.reconnect(String(id))
+    return ok ? { ok: true } : { ok: false, error: 'Destination is not part of the active stream' }
+  }
+
+  async stop() {
+    const child = this.process
+    if (!child) {
+      await this.outputManager?.stop()
+      const recording = await this.finalizeRecording(this.state === 'error' ? 'error' : 'stopped')
+      const failed = this.state === 'error' || recording?.state === 'error'
+      if (!failed) this.state = 'stopped'
+      this.secrets = []
+      return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording }
+    }
+    this.stopping = true
+    this.state = 'stopping'
+    this.emitStatus({ state: 'stopping', message: 'Stopping the master encoder and finalizing outputs' })
+    child.stdin.end()
+    const timeout = setTimeout(() => {
+      if (this.process) this.process.kill('SIGTERM')
+    }, 5000)
+    // Stop file workers only after stdout drains so hardware frames and the
+    // container's final metadata are preserved.
+    await this.exitPromise
+    clearTimeout(timeout)
+    const recording = await this.finalizeRecording(this.state === 'error' ? 'error' : 'stopped')
+    const failed = this.state === 'error' || recording?.state === 'error'
+    this.secrets = []
+    return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording }
+  }
+
+  kill() {
+    this.stopping = true
+    this.outputManager?.kill()
+    this.secrets = []
+    if (this.process) {
+      this.process.stdin.destroy()
+      this.process.kill('SIGTERM')
+    }
+  }
+
+  redact(value) {
+    return this.secrets.reduce((text, secret) => text.split(secret).join('••••••'), String(value))
+  }
+}
