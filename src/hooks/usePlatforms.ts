@@ -1,14 +1,23 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import type { ChatMessage, PlatformConnection } from '../types/platform'
 
 const idleTwitch: PlatformConnection = { platform: 'twitch', state: 'idle', channel: '', detail: 'Not connected', readOnly: true }
 const idleYoutube: PlatformConnection = { platform: 'youtube', state: 'idle', channel: '', detail: 'Not connected', readOnly: true }
+const idleAlerts = { platform: 'twitch-eventsub', state: 'idle', detail: 'Not connected' }
+const ALERT_DWELL_MS = 6000
 
 export function usePlatforms() {
   const [statuses, setStatuses] = useState<Record<'twitch' | 'youtube', PlatformConnection>>({ twitch: idleTwitch, youtube: idleYoutube })
+  const [alertStatus, setAlertStatus] = useState<{ platform: string; state: string; detail?: string }>(idleAlerts)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [alerts, setAlerts] = useState<ChatMessage[]>([])
+  // Alert queue: each alert owns the canvas widget for ALERT_DWELL_MS instead
+  // of being overwritten by the next one. `displayedAlerts` is what the
+  // canvas alert layer consumes (at most one fresh item at a time).
+  const [displayedAlerts, setDisplayedAlerts] = useState<ChatMessage[]>([])
+  const alertQueue = useRef<ChatMessage[]>([])
+  const alertTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [channel, setChannel] = useState(() => localStorage.getItem('emit-twitch-channel') ?? '')
   const [login, setLogin] = useState('')
   const [token, setToken] = useState('')
@@ -31,8 +40,23 @@ export function usePlatforms() {
       setStatuses((current) => ({ ...current, [update.platform === 'youtube' ? 'youtube' : 'twitch']: update }))
     })
     const offMessage = window.syrudasNative.onChatMessage((message) => setMessages((current) => [...current.slice(-99), message]))
-    const offAlert = window.syrudasNative.onChatAlert((message) => setAlerts((current) => [message, ...current].slice(0, 20)))
-    return () => { offStatus(); offMessage(); offAlert() }
+    const playNext = () => {
+      const next = alertQueue.current.shift()
+      if (!next) { alertTimer.current = null; setDisplayedAlerts([]); return }
+      setDisplayedAlerts([{ ...next, timestamp: Date.now() }])
+      alertTimer.current = setTimeout(playNext, ALERT_DWELL_MS)
+    }
+    const offAlert = window.syrudasNative.onChatAlert((message) => {
+      setAlerts((current) => [message, ...current].slice(0, 20))
+      alertQueue.current.push(message)
+      if (!alertTimer.current) playNext()
+    })
+    const offAlertStatus = window.syrudasNative.onAlertStatus?.((status) => setAlertStatus(status))
+    return () => {
+      offStatus(); offMessage(); offAlert(); offAlertStatus?.()
+      if (alertTimer.current) clearTimeout(alertTimer.current)
+      alertTimer.current = null
+    }
   }, [])
 
   const connect = useCallback(async () => {
@@ -76,11 +100,23 @@ export function usePlatforms() {
     toast.success(result.message ?? 'Twitch confirmed the update')
   }, [token, clientId, broadcasterId, title, gameId])
 
+  const connectAlerts = useCallback(async () => {
+    if (!window.syrudasNative) { toast.error('Open the Windows app to enable follower alerts'); return }
+    const result = await window.syrudasNative.connectTwitchAlerts({ token, clientId, broadcasterId })
+    if (!result.ok) { toast.error(result.error, { duration: 8000 }); return }
+    toast.info('Enabling Twitch follower alerts')
+  }, [token, clientId, broadcasterId])
+
+  const disconnectAlerts = useCallback(async () => {
+    await window.syrudasNative?.disconnectTwitchAlerts()
+    setAlertStatus({ ...idleAlerts, state: 'disconnected', detail: 'Disconnected by user' })
+  }, [])
+
   return {
-    status, ytStatus, statuses, messages, alerts, channel, setChannel, login, setLogin, token, setToken,
+    status, ytStatus, statuses, alertStatus, messages, alerts, displayedAlerts, channel, setChannel, login, setLogin, token, setToken,
     ytToken, setYtToken, ytVideoId, setYtVideoId,
     clientId, setClientId, broadcasterId, setBroadcasterId, title, setTitle, gameId, setGameId,
     connecting, ytConnecting, updating,
-    connect, disconnect, connectYoutube, disconnectYoutube, updateChannel, clearChat: () => setMessages([]),
+    connect, disconnect, connectYoutube, disconnectYoutube, connectAlerts, disconnectAlerts, updateChannel, clearChat: () => setMessages([]),
   }
 }

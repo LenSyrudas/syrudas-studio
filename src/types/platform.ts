@@ -5,7 +5,7 @@ export interface ChatMessage {
   text: string
   color: string
   timestamp: number
-  kind: 'message' | 'cheer' | 'subscription' | 'raid'
+  kind: 'message' | 'cheer' | 'subscription' | 'raid' | 'follow'
   amount?: number
 }
 

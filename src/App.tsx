@@ -770,7 +770,7 @@ function App() {
                   logicalWidth={vertical.logicalWidth} logicalHeight={vertical.logicalHeight} outputResolution={vertical.resolution}
                   selectedLayerId={vertical.selectedLayerId} showSafe={showSafe} onSelect={vertical.setSelectedLayerId}
                   onUpdate={(id, patch) => vertical.updateLayer(id, patch)} onBeginChange={() => undefined} onEndChange={() => undefined}
-                  chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                  chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                   gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
                 /></div>
               </div>
@@ -781,14 +781,14 @@ function App() {
                 canvasRef={previewCanvasRef} scene={studio.activeScene} sources={studio.sources} encoder={studio.encoder}
                 selectedLayerId={studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange}
-                chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                 gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>}
               <div className="program-stage" ref={stageRef}>{studioMode && <div className="stage-pane-label"><span className="program-dot" /> PROGRAM <b>{programScene.name}</b></div>}<StudioCanvas
                 canvasRef={canvasRef} scene={studioMode ? programScene : studio.activeScene} sources={studio.sources} encoder={studio.encoder}
                 selectedLayerId={studioMode ? null : studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange} statsRef={renderStatsRef}
-                chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                 gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>
             </div>

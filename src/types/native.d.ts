@@ -165,6 +165,9 @@ interface SyrudasNativeBridge {
   disconnectTwitch: () => Promise<NativeResult>
   connectYoutube: (config: { token: string; videoId?: string }) => Promise<NativeResult>
   disconnectYoutube: () => Promise<NativeResult>
+  connectTwitchAlerts: (config: { token: string; clientId: string; broadcasterId: string }) => Promise<NativeResult>
+  disconnectTwitchAlerts: () => Promise<NativeResult>
+  onAlertStatus: (listener: (status: { platform: string; state: string; detail?: string }) => void) => () => void
   updateTwitchChannel: (config: { token: string; clientId: string; broadcasterId: string; title: string; gameId: string }) => Promise<NativeResult & { message?: string }>
   onPlatformStatus: (listener: (status: import('./platform').PlatformConnection) => void) => () => void
   onChatMessage: (listener: (message: import('./platform').ChatMessage) => void) => () => void

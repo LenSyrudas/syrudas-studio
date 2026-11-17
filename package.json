@@ -1,7 +1,7 @@
 {
   "name": "syrudas",
   "private": true,
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
   "type": "module",
   "main": "native/main.mjs",
@@ -14,7 +14,7 @@
     "test:recovery": "node --test tests/recoveryHistory.test.ts tests/replayBuffer.test.ts",
     "test:recording": "node native/test-recording.mjs",
     "test:replay": "node native/test-replay.mjs",
-    "test:production": "node --test tests/encoders.test.mjs tests/programRecorder.test.mjs tests/nativeShutdown.test.mjs tests/project.test.ts tests/rules.test.ts tests/quickstart.test.ts tests/encoderGroups.test.ts tests/outputPresets.test.ts tests/sceneOps.test.ts tests/vertical.test.mjs tests/youtubeChat.test.mjs && node native/test-projects.mjs && node native/test-remote.mjs && node native/test-browser-sources.mjs && node native/test-replay.mjs",
+    "test:production": "node --test tests/encoders.test.mjs tests/programRecorder.test.mjs tests/nativeShutdown.test.mjs tests/project.test.ts tests/rules.test.ts tests/quickstart.test.ts tests/encoderGroups.test.ts tests/outputPresets.test.ts tests/sceneOps.test.ts tests/vertical.test.mjs tests/youtubeChat.test.mjs tests/twitchEventSub.test.mjs && node native/test-projects.mjs && node native/test-remote.mjs && node native/test-browser-sources.mjs && node native/test-replay.mjs",
     "preview": "vite preview",
     "dist": "npm run build && node scripts/package.mjs --win portable",
     "dist:installer": "npm run build && node scripts/package.mjs --win nsis",

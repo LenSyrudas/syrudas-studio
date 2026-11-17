@@ -282,13 +282,14 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
       } else if (layer.type === 'alert') {
         const alert = alerts.find((item) => Date.now() - item.timestamp < 8000)
         if (alert) {
+          const accent = ({ follow: '#8be876', subscription: '#b69aff', cheer: '#ffd63f', raid: '#ff9a5c' } as Partial<Record<ChatMessage['kind'], string>>)[alert.kind] ?? '#d9ff63'
           ctx.fillStyle = layer.backgroundColor ?? '#182116'
           roundedRect(ctx, x, y, layer.width, layer.height, 20)
           ctx.fill()
-          ctx.strokeStyle = '#d9ff63'
+          ctx.strokeStyle = accent
           ctx.lineWidth = 3
           ctx.stroke()
-          ctx.fillStyle = '#d9ff63'
+          ctx.fillStyle = accent
           ctx.font = `700 ${Math.max(16, layer.width * 0.045)}px DM Mono`
           ctx.fillText(alert.kind.toUpperCase(), x + 24, y + 40)
           ctx.fillStyle = '#f0f4ec'

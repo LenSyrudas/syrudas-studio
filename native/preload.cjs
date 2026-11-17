@@ -25,6 +25,13 @@ contextBridge.exposeInMainWorld('syrudasNative', {
   disconnectTwitch: () => ipcRenderer.invoke('syrudas:twitch-disconnect'),
   connectYoutube: (config) => ipcRenderer.invoke('syrudas:youtube-connect', config),
   disconnectYoutube: () => ipcRenderer.invoke('syrudas:youtube-disconnect'),
+  connectTwitchAlerts: (config) => ipcRenderer.invoke('syrudas:twitch-alerts-connect', config),
+  disconnectTwitchAlerts: () => ipcRenderer.invoke('syrudas:twitch-alerts-disconnect'),
+  onAlertStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:alert-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:alert-status', wrapped)
+  },
   updateTwitchChannel: (config) => ipcRenderer.invoke('syrudas:twitch-update-channel', config),
   onPlatformStatus: (listener) => {
     const wrapped = (_event, status) => listener(status)

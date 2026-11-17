@@ -309,3 +309,165 @@ export class YouTubeChatClient {
     this.label = ''
   }
 }
+
+/**
+ * Twitch EventSub client over the WebSocket transport — no public callback
+ * URL needed, so it works from a desktop app. Subscribes to channel.follow
+ * (v2, scope moderator:read:followers); subs/cheers/raids already arrive via
+ * IRC chat, so they are intentionally not duplicated here.
+ */
+export class TwitchEventSubClient {
+  constructor({ onStatus, onAlert }) {
+    this.onStatus = onStatus
+    this.onAlert = onAlert
+    this.socket = null
+    this.active = false
+    this.sessionId = ''
+    this.keepaliveTimer = null
+    this.keepaliveSeconds = 10
+    this.retry = null
+    this.attempt = 0
+    this.config = null
+  }
+
+  status(state, detail) {
+    this.onStatus?.({ platform: 'twitch-eventsub', state, detail })
+  }
+
+  async connect(config) {
+    const token = String(config?.token ?? '').replace(/^oauth:|^Bearer\s+/i, '').trim()
+    const clientId = String(config?.clientId ?? '').trim()
+    const broadcasterId = String(config?.broadcasterId ?? '').trim()
+    if (!token || !clientId || !/^\d+$/.test(broadcasterId)) {
+      throw new Error('Follower alerts need a user token (moderator:read:followers), your app Client ID, and your numeric broadcaster ID')
+    }
+    this.disconnect()
+    this.active = true
+    this.config = { token, clientId, broadcasterId }
+    this.attempt = 0
+    this.open('wss://eventsub.wss.twitch.tv/ws')
+    return { ok: true }
+  }
+
+  open(url) {
+    if (!this.active) return
+    this.status(this.attempt ? 'reconnecting' : 'connecting', 'Opening the Twitch EventSub WebSocket')
+    const socket = new WebSocket(url)
+    this.socket = socket
+    socket.onmessage = (event) => this.handleMessage(event.data)
+    socket.onerror = () => this.status('error', 'EventSub socket error')
+    socket.onclose = () => {
+      if (this.socket === socket) this.socket = null
+      this.clearKeepalive()
+      if (!this.active) return
+      this.attempt += 1
+      const delay = Math.min(30_000, 2000 * (2 ** Math.min(4, this.attempt - 1)))
+      this.status('reconnecting', `EventSub disconnected; retrying in ${Math.round(delay / 1000)} seconds`)
+      this.retry = setTimeout(() => this.open('wss://eventsub.wss.twitch.tv/ws'), delay)
+      this.retry.unref?.()
+    }
+  }
+
+  async handleMessage(raw) {
+    let frame
+    try { frame = JSON.parse(String(raw)) } catch { return }
+    this.handleFrame(frame)
+  }
+
+  // Split from handleMessage for testability.
+  handleFrame(frame) {
+    const metadata = frame?.metadata ?? {}
+    const payload = frame?.payload ?? {}
+    this.armKeepalive()
+    if (metadata.message_type === 'session_welcome') {
+      this.sessionId = String(payload.session?.id ?? '')
+      this.keepaliveSeconds = Number(payload.session?.keepalive_timeout_seconds) || 10
+      this.attempt = 0
+      void this.subscribeFollows()
+      return
+    }
+    if (metadata.message_type === 'session_reconnect') {
+      const url = payload.session?.reconnect_url
+      this.clearKeepalive()
+      if (this.socket) { this.socket.onclose = null; this.socket.close() }
+      if (url) this.open(String(url)) // subscriptions migrate; no re-subscribe
+      return
+    }
+    if (metadata.message_type === 'revocation') {
+      this.status('error', 'Twitch revoked the alert subscription — reconnect with a token that has moderator:read:followers')
+      this.disconnect({ silent: true })
+      return
+    }
+    if (metadata.message_type === 'notification' && payload.subscription?.type === 'channel.follow') {
+      const name = String(payload.event?.user_name ?? 'Someone').slice(0, 80)
+      this.onAlert?.({
+        id: String(metadata.message_id ?? randomUUID()),
+        platform: 'twitch',
+        author: name,
+        text: `${name} just followed`,
+        color: '#8be876',
+        timestamp: Date.parse(metadata.message_timestamp ?? '') || Date.now(),
+        kind: 'follow',
+      })
+    }
+  }
+
+  async subscribeFollows() {
+    if (!this.sessionId || !this.config) return
+    try {
+      const response = await fetchWithRetry('https://api.twitch.tv/helix/eventsub/subscriptions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.config.token}`,
+          'Client-Id': this.config.clientId,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          type: 'channel.follow',
+          version: '2',
+          condition: { broadcaster_user_id: this.config.broadcasterId, moderator_user_id: this.config.broadcasterId },
+          transport: { method: 'websocket', session_id: this.sessionId },
+        }),
+      }, { retries: 2, timeoutMs: 15_000, label: 'EventSub subscribe' })
+      if (response.status === 202) {
+        this.status('connected', 'Follower alerts live — new follows appear on the alert widget')
+        return
+      }
+      const detail = await errorDetail(response)
+      const hint = response.status === 401 || response.status === 403
+        ? 'The token needs the moderator:read:followers scope and must belong to the broadcaster'
+        : `HTTP ${response.status}`
+      this.status('error', `Twitch rejected the alert subscription: ${detail || hint}`)
+    } catch (error) {
+      this.status('error', error instanceof Error ? error.message : 'EventSub subscription failed')
+    }
+  }
+
+  armKeepalive() {
+    this.clearKeepalive()
+    this.keepaliveTimer = setTimeout(() => {
+      // Twitch went silent: reconnect from scratch.
+      if (this.socket) { this.socket.onclose = null; this.socket.close() }
+      this.sessionId = ''
+      if (this.active) this.open('wss://eventsub.wss.twitch.tv/ws')
+    }, (this.keepaliveSeconds + 10) * 1000)
+    this.keepaliveTimer.unref?.()
+  }
+
+  clearKeepalive() {
+    if (this.keepaliveTimer) clearTimeout(this.keepaliveTimer)
+    this.keepaliveTimer = null
+  }
+
+  disconnect({ silent = false } = {}) {
+    this.active = false
+    this.clearKeepalive()
+    if (this.retry) clearTimeout(this.retry)
+    this.retry = null
+    const socket = this.socket
+    this.socket = null
+    if (socket) { socket.onclose = null; socket.close() }
+    this.sessionId = ''
+    if (!silent) this.status('disconnected', 'Follower alerts off')
+  }
+}
