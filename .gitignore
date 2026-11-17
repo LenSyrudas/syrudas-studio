@@ -34,3 +34,8 @@ native/.encoder-test/
 
 # Game capture build intermediates (rebuild via native/gamecap/build.cmd)
 native/gamecap/bin/
+
+# App audio build intermediates
+native/appaudio/bin/*.obj
+native/appaudio/bin/*.exp
+native/appaudio/bin/*.lib

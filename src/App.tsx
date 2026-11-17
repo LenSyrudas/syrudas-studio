@@ -25,6 +25,7 @@ import { useProductionRecording } from './hooks/useProductionRecording'
 import { usePlatforms } from './hooks/usePlatforms'
 import { useBrowserSources } from './hooks/useBrowserSources'
 import { useGameCapture } from './hooks/useGameCapture'
+import { useAppAudio } from './hooks/useAppAudio'
 import { destinationHealthLabel } from './destinationHealth'
 import { clampToPlatformProfile, getCompatibilityIssues, getPlatformProfile } from './platformProfiles'
 import { effectiveEncoder, multitrackLadder, normalizeAudioOverride } from './encoderGroups'
@@ -81,6 +82,7 @@ function App() {
   const baseStudio = useStudio()
   const browserSources = useBrowserSources(baseStudio.scenes)
   const gameCapture = useGameCapture(baseStudio.scenes)
+  useAppAudio(baseStudio.sources, baseStudio.updateSource)
   const platforms = usePlatforms()
   const productionRecording = useProductionRecording(canvasRef, baseStudio.encoder, baseStudio.getProgramAudioStream)
   const studio = useMemo(() => ({ ...baseStudio, ...productionRecording }), [baseStudio, productionRecording])
@@ -692,12 +694,12 @@ function App() {
                 <PanelLabel action={<IconButton label="Add media source" onClick={() => openCapture('screen')}><Plus size={15} /></IconButton>}>MEDIA DEVICES</PanelLabel>
                 <p className="panel-intro">Select exact displays, windows, cameras, and inputs.</p>
                 {studio.sources.map((source) => {
-                  const kind = source.type === 'camera' ? 'camera' : source.type === 'microphone' || source.type === 'audio' ? 'audio' : source.type === 'window' ? 'window' : 'screen'
+                  const kind = source.type === 'camera' ? 'camera' : source.type === 'microphone' || source.type === 'audio' || source.type === 'app-audio' ? 'audio' : source.type === 'window' ? 'window' : 'screen'
                   const isBuiltIn = ['camera-1', 'screen-1', 'mic-1'].includes(source.id)
-                  const replaceSource = () => { if (source.type === 'media') mediaFileRef.current?.click(); else openCapture(kind) }
+                  const replaceSource = () => { if (source.type === 'media') mediaFileRef.current?.click(); else if (source.type === 'app-audio') openCapture('audio'); else openCapture(kind) }
                   return <div className="source-card" key={source.id}>
                     <div className="source-card-top">
-                      <div className="source-icon">{source.type === 'camera' ? <Camera size={18} /> : source.type === 'media' ? <FileVideo size={18} /> : source.type === 'screen' || source.type === 'window' ? <MonitorUp size={18} /> : <Mic size={18} />}</div>
+                      <div className="source-icon">{source.type === 'camera' ? <Camera size={18} /> : source.type === 'media' ? <FileVideo size={18} /> : source.type === 'screen' || source.type === 'window' ? <MonitorUp size={18} /> : source.type === 'app-audio' ? <AudioLines size={18} /> : <Mic size={18} />}</div>
                       <div>
                         {renamingSourceId === source.id ? (
                           <input
@@ -1020,6 +1022,7 @@ function App() {
         onOpenChange={setCaptureOpen} onRefresh={() => studio.refreshDevices(true)}
         onConnectScreen={studio.connectScreen} onConnectCamera={studio.connectCamera} onConnectAudio={studio.connectMicrophone}
         onConnectGame={studio.connectGame}
+        onConnectAppAudio={studio.connectAppAudio}
       />
 
       <StreamPreflight

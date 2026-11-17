@@ -1,7 +1,7 @@
 {
   "name": "syrudas",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
   "type": "module",
   "main": "native/main.mjs",
@@ -122,11 +122,15 @@
       "!native/gamecap/*.cmd",
       "!native/gamecap/*.log",
       "!native/gamecap/*.mjs",
+      "!native/appaudio/src/**/*",
+      "!native/appaudio/*.cmd",
+      "!native/appaudio/bin/*.obj",
       "package.json"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**/*",
-      "native/gamecap/runtime/**/*"
+      "native/gamecap/runtime/**/*",
+      "native/appaudio/bin/syrudas-appaudio.exe"
     ],
     "extraResources": [
       "CREDITS.md",

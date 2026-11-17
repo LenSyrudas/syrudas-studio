@@ -56,7 +56,7 @@ export interface Scene {
   layers: StudioLayer[]
 }
 
-export type MediaSourceType = 'camera' | 'screen' | 'window' | 'microphone' | 'audio' | 'media'
+export type MediaSourceType = 'camera' | 'screen' | 'window' | 'microphone' | 'audio' | 'media' | 'app-audio'
 
 export interface AudioFilterSettings {
   noiseSuppression: boolean
@@ -82,6 +82,10 @@ export interface MediaSource {
   detail: string
   deviceId?: string
   captureId?: string
+  /** Per-app audio: the captured process id (also mirrored in captureId). */
+  appPid?: number
+  /** Per-app audio: the process executable basename, for display. */
+  appExe?: string
   objectUrl?: string
   volume: number
   muted: boolean

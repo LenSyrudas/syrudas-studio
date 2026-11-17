@@ -8,6 +8,7 @@ import { saveWebmReplay } from './replay.mjs'
 import { TwitchChatClient, updateTwitchChannel } from './platforms.mjs'
 import { BrowserSourceManager } from './browser-sources.mjs'
 import { GameCaptureManager, gameCaptureAvailable } from './gamecap.mjs'
+import { AppAudioManager, appAudioAvailable, listAppAudioSessions } from './appaudio.mjs'
 import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
 import { RemoteControlServer } from './remote.mjs'
 
@@ -66,6 +67,10 @@ const browserSources = new BrowserSourceManager(
 const gameCaptures = new GameCaptureManager(
   (frame) => sendPlatform('syrudas:gamecap-frame', frame),
   (status) => sendPlatform('syrudas:gamecap-status', status),
+)
+const appAudio = new AppAudioManager(
+  (pcm) => sendPlatform('syrudas:appaudio-pcm', pcm),
+  (status) => sendPlatform('syrudas:appaudio-status', status),
 )
 
 function sendStatus(status, session = 'main') {
@@ -151,7 +156,7 @@ else {
   })
 }
 
-app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('syrudas:engine-info', async () => ({
@@ -185,6 +190,11 @@ ipcMain.handle('syrudas:capture-select', async (_event, id) => {
 ipcMain.handle('syrudas:gamecap-start', async (_event, config) => gameCaptures.start(config))
 ipcMain.handle('syrudas:gamecap-stop', async (_event, id) => gameCaptures.stop(id))
 ipcMain.handle('syrudas:gamecap-available', async () => ({ ok: true, available: gameCaptureAvailable() }))
+
+ipcMain.handle('syrudas:appaudio-start', async (_event, config) => appAudio.start(config))
+ipcMain.handle('syrudas:appaudio-stop', async (_event, id) => appAudio.stop(id))
+ipcMain.handle('syrudas:appaudio-available', async () => ({ ok: true, available: appAudioAvailable() }))
+ipcMain.handle('syrudas:appaudio-list', async () => listAppAudioSessions())
 
 function sanitizeMultitrackTracks(input) {
   return input

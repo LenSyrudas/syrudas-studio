@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { defaultDestinations, defaultEncoder, defaultScenes } from '../data'
 import { withHardwareEncoding } from '../hardwareEncoding'
 import { AudioMixerEngine, defaultAudioFilters } from '../audioMixer'
+import { ensureAppAudioStream } from '../appAudioBridge'
 import { deleteSceneFromList, renameSceneInList, reorderSceneInList } from '../sceneOps'
 import type { CaptureDevice, Destination, EncoderSettings, LayerType, MediaSource, MediaSourceType, OutputPreset, Scene, StudioLayer } from '../types/studio'
 
@@ -308,6 +309,30 @@ export function useStudio() {
     }
   }, [])
 
+  const connectAppAudio = useCallback((session: { pid: number; name: string; exe: string }) => {
+    if (!window.syrudasNative?.startAppAudio) {
+      toast.error('Per-app audio needs the Syrudas Windows app')
+      return
+    }
+    const existing = sourcesRef.current.find((source) => source.type === 'app-audio' && source.appPid === session.pid && source.status === 'connected')
+    if (existing) {
+      toast.info(`${existing.name} is already in the mixer`)
+      return
+    }
+    const id = `appaudio-${uid()}`
+    const name = session.name || session.exe || `Process ${session.pid}`
+    // The stream exists immediately (silent until PCM arrives); the
+    // useAppAudio hook spawns the native capture for it.
+    const stream = ensureAppAudioStream(id)
+    const source: MediaSource = {
+      ...makeSource(id, name, 'app-audio', `${session.exe || 'app'} • per-app capture`),
+      stream, captureId: String(session.pid), appPid: session.pid, appExe: session.exe,
+      status: 'connected', volume: 100,
+    }
+    setSources((current) => [...current.filter((item) => item.id !== id), source])
+    toast.success(`${name} audio added to the mixer`)
+  }, [])
+
   const updateSource = useCallback((id: string, patch: Partial<MediaSource>) => {
     setSources((current) => current.map((source) => {
       if (source.id !== id) return source
@@ -469,7 +494,7 @@ export function useStudio() {
     scenes, activeScene, activeSceneId, setActiveSceneId, selectedLayer, selectedLayerId, setSelectedLayerId,
     sources, devices, refreshDevices, encoder, setEncoder, destinations, setDestinations, enabledDestinations, addDestination, presets, setPresets,
     updateLayer, beginLayerChange, endLayerChange, addLayer, deleteLayer, reorderLayer, copyLayer, pasteLayer,
-    addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
+    addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectAppAudio, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
     getProgramAudioStream, getVerticalAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere,
     micLevel, audioLevels, micVolume, setMicVolume, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0,
   }

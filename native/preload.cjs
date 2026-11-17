@@ -94,4 +94,18 @@ contextBridge.exposeInMainWorld('syrudasNative', {
     ipcRenderer.on('syrudas:gamecap-frame', wrapped)
     return () => ipcRenderer.removeListener('syrudas:gamecap-frame', wrapped)
   },
+  appAudioAvailable: () => ipcRenderer.invoke('syrudas:appaudio-available'),
+  listAppAudioSessions: () => ipcRenderer.invoke('syrudas:appaudio-list'),
+  startAppAudio: (config) => ipcRenderer.invoke('syrudas:appaudio-start', config),
+  stopAppAudio: (id) => ipcRenderer.invoke('syrudas:appaudio-stop', id),
+  onAppAudioStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:appaudio-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:appaudio-status', wrapped)
+  },
+  onAppAudioPcm: (listener) => {
+    const wrapped = (_event, packet) => listener(packet)
+    ipcRenderer.on('syrudas:appaudio-pcm', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:appaudio-pcm', wrapped)
+  },
 })

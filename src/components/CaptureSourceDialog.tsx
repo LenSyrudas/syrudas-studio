@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { Camera, MonitorUp, Mic, AppWindow, RefreshCw, Plus, Gamepad2 } from 'lucide-react'
+import { Camera, MonitorUp, Mic, AppWindow, AudioLines, RefreshCw, Plus, Gamepad2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import type { CaptureDevice } from '../types/studio'
+import type { AppAudioSession } from '../types/native'
 
-type CaptureTab = 'screen' | 'window' | 'camera' | 'audio' | 'game'
+type CaptureTab = 'screen' | 'window' | 'camera' | 'audio' | 'game' | 'appaudio'
 
 interface CaptureSourceDialogProps {
   open: boolean
@@ -15,6 +16,7 @@ interface CaptureSourceDialogProps {
   onConnectCamera: (id?: string) => Promise<void>
   onConnectAudio: (id?: string) => Promise<void>
   onConnectGame: (title?: string, anyFullscreen?: boolean) => Promise<void>
+  onConnectAppAudio?: (session: { pid: number; name: string; exe: string }) => void
 }
 
 const tabs: { id: CaptureTab; label: string; icon: typeof MonitorUp }[] = [
@@ -23,12 +25,28 @@ const tabs: { id: CaptureTab; label: string; icon: typeof MonitorUp }[] = [
   { id: 'game', label: 'Games', icon: Gamepad2 },
   { id: 'camera', label: 'Cameras', icon: Camera },
   { id: 'audio', label: 'Audio inputs', icon: Mic },
+  { id: 'appaudio', label: 'App audio', icon: AudioLines },
 ]
 
-export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, onRefresh, onConnectScreen, onConnectCamera, onConnectAudio, onConnectGame }: CaptureSourceDialogProps) {
+export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, onRefresh, onConnectScreen, onConnectCamera, onConnectAudio, onConnectGame, onConnectAppAudio }: CaptureSourceDialogProps) {
   const [tab, setTab] = useState<CaptureTab>(initialTab)
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [appSessions, setAppSessions] = useState<AppAudioSession[]>([])
+  const appAudioSupported = typeof window !== 'undefined' && !!window.syrudasNative?.listAppAudioSessions
+
+  const refreshAppSessions = async () => {
+    if (!appAudioSupported) return
+    setLoading(true)
+    try {
+      const result = await window.syrudasNative!.listAppAudioSessions!()
+      if (result.ok && result.sessions) {
+        setAppSessions([...result.sessions].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })))
+      }
+    } finally {
+      setLoading(false)
+    }
+  }
 
   // Read the latest props through refs so the open-effect below only fires when
   // the dialog actually opens. Depending on onRefresh/initialTab directly makes
@@ -42,9 +60,18 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
   useEffect(() => {
     if (!open) return
     setTab(initialTabRef.current)
-    setLoading(true)
-    void onRefreshRef.current().finally(() => setLoading(false))
+    if (initialTabRef.current === 'appaudio') void refreshAppSessions()
+    else {
+      setLoading(true)
+      void onRefreshRef.current().finally(() => setLoading(false))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  useEffect(() => {
+    if (open && tab === 'appaudio') void refreshAppSessions()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab])
 
   const connect = async (device: CaptureDevice) => {
     setBusyId(device.id)
@@ -59,9 +86,11 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
     }
   }
 
-  const visible = devices
-    .filter((device) => device.kind === (tab === 'game' ? 'window' : tab))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  const visible = tab === 'appaudio'
+    ? []
+    : devices
+      .filter((device) => device.kind === (tab === 'game' ? 'window' : tab))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -73,7 +102,16 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
         <div className="capture-tabs" role="tablist" aria-label="Capture source types">
           {tabs.map(({ id, label, icon: Icon }) => <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}><Icon size={16} />{label}</button>)}
         </div>
-        <div className="capture-dialog-tools"><span>{visible.length} {tab === 'audio' ? 'inputs' : 'sources'} available</span><button onClick={() => { setLoading(true); void onRefresh().finally(() => setLoading(false)) }} disabled={loading}><RefreshCw size={14} className={loading ? 'spin' : ''} /> Refresh</button></div>
+        <div className="capture-dialog-tools"><span>{tab === 'appaudio' ? `${appSessions.length} apps with audio sessions` : `${visible.length} ${tab === 'audio' ? 'inputs' : 'sources'} available`}</span><button onClick={() => { if (tab === 'appaudio') void refreshAppSessions(); else { setLoading(true); void onRefresh().finally(() => setLoading(false)) } }} disabled={loading}><RefreshCw size={14} className={loading ? 'spin' : ''} /> Refresh</button></div>
+        {tab === 'appaudio' && (
+          <div className="capture-game-tip" role="note">
+            <AudioLines size={16} />
+            <div>
+              <b>Per-application audio</b>
+              <span>Capture one app's sound — game, Discord, music player — as its own mixer channel, separate from everything else. Windows 10 2004 or later.</span>
+            </div>
+          </div>
+        )}
         {tab === 'window' && (
           <div className="capture-game-tip" role="note">
             <Gamepad2 size={16} />
@@ -93,6 +131,13 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
           </div>
         )}
         <div className="capture-grid">
+          {tab === 'appaudio' && appSessions.map((session) => (
+            <button className="capture-source" key={`appaudio-${session.pid}`} disabled={busyId !== null} onClick={() => { setBusyId(String(session.pid)); onConnectAppAudio?.(session); setBusyId(null); onOpenChange(false) }}>
+              <div className="capture-device-icon"><AudioLines size={28} /></div>
+              <span>{session.name}</span>
+              <small>{busyId === String(session.pid) ? 'Connecting…' : `${session.exe || 'app'} · ${session.active ? 'playing audio now' : 'audio session idle'}`}</small>
+            </button>
+          ))}
           {tab === 'game' && (
             <button className="capture-source" disabled={busyId !== null} onClick={() => { setBusyId('__any'); void onConnectGame(undefined, true).then(() => onOpenChange(false)).finally(() => setBusyId(null)) }}>
               <div className="capture-device-icon"><Gamepad2 size={28} /></div>
@@ -110,7 +155,8 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
             </button>
           ))}
         </div>
-        {!loading && !visible.length && <div className="capture-empty"><MonitorUp size={28} /><h3>No {tab} sources found</h3><p>{tab === 'screen' || tab === 'window' ? 'Use the browser picker, or open Syrudas for Windows to select an exact source.' : 'Connect a device and grant permission, then refresh this list.'}</p>{(tab === 'screen' || tab === 'window') && <button className="primary-action" onClick={() => { void onConnectScreen(undefined, undefined, tab).then(() => onOpenChange(false)) }}>Open display picker</button>}</div>}
+        {!loading && tab === 'appaudio' && !appSessions.length && <div className="capture-empty"><AudioLines size={28} /><h3>{appAudioSupported ? 'No apps with audio sessions' : 'Needs the Syrudas Windows app'}</h3><p>{appAudioSupported ? 'Start audio in the app you want to capture — a browser tab, Discord, Spotify — then refresh. An app appears here once Windows has seen it make (or prepare) sound.' : 'Per-app audio capture runs in the packaged Syrudas app on Windows 10 2004 or later.'}</p></div>}
+        {!loading && tab !== 'appaudio' && !visible.length && <div className="capture-empty"><MonitorUp size={28} /><h3>No {tab} sources found</h3><p>{tab === 'screen' || tab === 'window' ? 'Use the browser picker, or open Syrudas for Windows to select an exact source.' : 'Connect a device and grant permission, then refresh this list.'}</p>{(tab === 'screen' || tab === 'window') && <button className="primary-action" onClick={() => { void onConnectScreen(undefined, undefined, tab).then(() => onOpenChange(false)) }}>Open display picker</button>}</div>}
       </DialogContent>
     </Dialog>
   )

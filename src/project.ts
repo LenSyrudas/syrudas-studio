@@ -184,7 +184,7 @@ export function createProject(input: ProjectInput): ProjectSnapshot {
   return validateProject({
     format: 'syrudas-project', version: 1, name: input.name, savedAt: new Date().toISOString(),
     scenes: input.scenes, activeSceneId: input.activeSceneId, encoder: input.encoder, destinations: input.destinations,
-    audio: input.sources.filter((source) => source.type === 'microphone' || source.type === 'audio').map(({ id, volume, muted, monitor, mixMain, mixVertical, filters }) => ({ id, volume, muted, monitor, mixMain, mixVertical, filters })),
+    audio: input.sources.filter((source) => source.type === 'microphone' || source.type === 'audio' || source.type === 'app-audio').map(({ id, volume, muted, monitor, mixMain, mixVertical, filters }) => ({ id, volume, muted, monitor, mixMain, mixVertical, filters })),
     ...(input.verticalScenes?.length ? { verticalScenes: input.verticalScenes, verticalActiveSceneId: input.verticalActiveSceneId } : {}),
     ...(input.rules?.length ? { rules: input.rules } : {}),
     ...(input.presets?.length ? { presets: input.presets } : {}),

@@ -190,6 +190,31 @@ interface SyrudasNativeBridge {
   stopGameCapture: (id: string) => Promise<NativeResult>
   onGameCaptureStatus: (listener: (status: GameCaptureStatus) => void) => () => void
   onGameFrame: (listener: (frame: GameCaptureFrame) => void) => () => void
+  appAudioAvailable: () => Promise<{ ok: boolean; available?: boolean }>
+  listAppAudioSessions: () => Promise<{ ok: boolean; sessions?: AppAudioSession[]; error?: string }>
+  startAppAudio: (config: { id: string; pid: number }) => Promise<NativeResult & { id?: string }>
+  stopAppAudio: (id: string) => Promise<NativeResult>
+  onAppAudioStatus: (listener: (status: AppAudioStatus) => void) => () => void
+  onAppAudioPcm: (listener: (packet: AppAudioPcm) => void) => () => void
+}
+
+export interface AppAudioSession {
+  pid: number
+  name: string
+  exe: string
+  active: boolean
+}
+
+export interface AppAudioStatus {
+  id: string
+  state: string
+  message?: string
+}
+
+export interface AppAudioPcm {
+  id: string
+  /** Interleaved float32 stereo PCM at 48 kHz. */
+  data: ArrayBuffer
 }
 
 export interface GameCaptureStatus {
