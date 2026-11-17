@@ -490,12 +490,21 @@ export function useStudio() {
     setDestinations((current) => [...current, { id: uid(), name, handle: 'Custom RTMP', color: '#d9ff63', enabled: true, serverUrl }])
   }, [])
 
+  /** Install a theme pack: replace the scene collection in one undoable step. */
+  const applyTheme = useCallback((pack: { name: string; scenes: Scene[] }) => {
+    const scenes = pack.scenes.map((scene) => ({ ...scene, layers: scene.layers.map((layer) => ({ ...layer })) }))
+    commitScenes(scenes)
+    setActiveSceneId(scenes[0]?.id ?? 'main')
+    setSelectedLayerId(null)
+    toast.success(`${pack.name} applied — press undo to revert`, { duration: 5000 })
+  }, [commitScenes])
+
   return {
     scenes, activeScene, activeSceneId, setActiveSceneId, selectedLayer, selectedLayerId, setSelectedLayerId,
     sources, devices, refreshDevices, encoder, setEncoder, destinations, setDestinations, enabledDestinations, addDestination, presets, setPresets,
     updateLayer, beginLayerChange, endLayerChange, addLayer, deleteLayer, reorderLayer, copyLayer, pasteLayer,
     addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectAppAudio, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
-    getProgramAudioStream, getVerticalAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere,
+    getProgramAudioStream, getVerticalAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere, applyTheme,
     micLevel, audioLevels, micVolume, setMicVolume, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0,
   }
 }

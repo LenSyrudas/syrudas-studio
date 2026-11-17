@@ -18,6 +18,7 @@ import { ProductionDiagnostics } from './components/ProductionDiagnostics'
 import { HotkeyDialog } from './components/HotkeyDialog'
 import { RecordingPanel } from './components/RecordingPanel'
 import { PlatformPanel } from './components/PlatformPanel'
+import { ThemePacks } from './components/ThemePacks'
 import { ProjectDialog } from './components/ProjectDialog'
 import { SetupWizard } from './components/SetupWizard'
 import { useProjectManager } from './hooks/useProjectManager'
@@ -889,6 +890,7 @@ function App() {
               ) : (
                 <div className="no-selection"><MousePointer2 size={28} /><h3>Select a layer</h3><p>Choose an element on the canvas or add something new.</p><div><button onClick={addText}><Type size={16} /> Text</button><button onClick={() => trackAddLayer('chat')}><MessageSquareText size={16} /> Chat</button><button onClick={() => trackAddLayer('shape')}><Shapes size={16} /> Shape</button><button onClick={() => trackAddLayer('browser')}><Globe2 size={16} /> Browser</button></div></div>
               ))}
+              {rightTab === 'design' && !trackSelectedLayer && !isVertical && <ThemePacks onApply={studio.applyTheme} />}
 
               {rightTab === 'encoder' && (
                 <>
