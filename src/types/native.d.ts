@@ -163,6 +163,8 @@ interface SyrudasNativeBridge {
   saveReplay: (chunk: ArrayBuffer, durationSeconds: number) => Promise<NativeResult & { path?: string }>
   connectTwitch: (config: { channel: string; login: string; token: string }) => Promise<NativeResult>
   disconnectTwitch: () => Promise<NativeResult>
+  connectYoutube: (config: { token: string; videoId?: string }) => Promise<NativeResult>
+  disconnectYoutube: () => Promise<NativeResult>
   updateTwitchChannel: (config: { token: string; clientId: string; broadcasterId: string; title: string; gameId: string }) => Promise<NativeResult & { message?: string }>
   onPlatformStatus: (listener: (status: import('./platform').PlatformConnection) => void) => () => void
   onChatMessage: (listener: (message: import('./platform').ChatMessage) => void) => () => void

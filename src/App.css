@@ -684,6 +684,11 @@ kbd { min-width: 26px; height: 23px; display: inline-grid; place-items: center; 
 .chat-message-list > div > span { color: #bdc7b8; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-message-list > div.chat-event { border-color: #56673b; background: #1c2518; }
 .chat-empty { color: #8a9884; font-size: 9px; line-height: 1.65; }
+.chat-platform { flex: none; padding: 0 4px; border-radius: 3px; font-family: 'DM Mono', monospace; font-size: 8px; line-height: 1.6; letter-spacing: 0.04em; }
+.chat-platform.twitch { background: #2d1f4e; color: #b69aff; }
+.chat-platform.youtube { background: #4e1f1f; color: #ff8d8d; }
+.chat-author { display: flex; align-items: center; gap: 6px; min-width: 0; color: inherit; font-family: inherit; }
+.chat-author b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; color: var(--lime); border-bottom: 1px solid #2c352d; }
 .alert-row > div { display: flex; flex-direction: column; gap: 4px; }
 .alert-row b { font-size: 10px; }

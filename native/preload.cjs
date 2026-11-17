@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('syrudasNative', {
   saveReplay: (chunk, durationSeconds) => ipcRenderer.invoke('syrudas:replay-save', chunk, durationSeconds),
   connectTwitch: (config) => ipcRenderer.invoke('syrudas:twitch-connect', config),
   disconnectTwitch: () => ipcRenderer.invoke('syrudas:twitch-disconnect'),
+  connectYoutube: (config) => ipcRenderer.invoke('syrudas:youtube-connect', config),
+  disconnectYoutube: () => ipcRenderer.invoke('syrudas:youtube-disconnect'),
   updateTwitchChannel: (config) => ipcRenderer.invoke('syrudas:twitch-update-channel', config),
   onPlatformStatus: (listener) => {
     const wrapped = (_event, status) => listener(status)

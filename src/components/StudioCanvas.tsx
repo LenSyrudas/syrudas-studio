@@ -261,16 +261,20 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
         if (!messages.length) {
           ctx.fillStyle = '#859188'
           ctx.font = `400 ${Math.max(12, layer.width * 0.03)}px Manrope`
-          ctx.fillText('Connect Twitch to receive live chat', x + 28, y + 105, layer.width - 56)
+          ctx.fillText('Connect Twitch or YouTube to receive live chat', x + 28, y + 105, layer.width - 56)
         }
         messages.forEach((item, index) => {
           const rowY = y + 74 + index * rowHeight
           ctx.fillStyle = index % 2 ? 'rgba(255,255,255,.025)' : 'rgba(255,255,255,.045)'
           roundedRect(ctx, x + 16, rowY, layer.width - 32, rowHeight - 10, 10)
           ctx.fill()
-          ctx.fillStyle = item.color
+          const tag = item.platform === 'youtube' ? 'YT ' : 'TW '
           ctx.font = `600 ${Math.max(12, layer.width * 0.034)}px Manrope`
-          ctx.fillText(item.author, x + 29, rowY + 26, layer.width - 58)
+          const tagWidth = ctx.measureText(tag).width
+          ctx.fillStyle = item.platform === 'youtube' ? '#ff8d8d' : '#b69aff'
+          ctx.fillText(tag, x + 29, rowY + 26)
+          ctx.fillStyle = item.color
+          ctx.fillText(item.author, x + 29 + tagWidth, rowY + 26, layer.width - 58 - tagWidth)
           ctx.fillStyle = '#c9d0cb'
           ctx.font = `400 ${Math.max(12, layer.width * 0.034)}px Manrope`
           ctx.fillText(item.text, x + 29, rowY + 51, layer.width - 58)

@@ -5,6 +5,7 @@ type PlatformController = ReturnType<typeof usePlatforms>
 
 export function PlatformPanel({ controller, nativeAvailable }: { controller: PlatformController; nativeAvailable: boolean }) {
   const connected = controller.status.state === 'connected'
+  const ytConnected = controller.ytStatus.state === 'connected'
   return <>
     <section className="property-section platform-connection">
       <div className="panel-label"><span><MessageSquareText size={12} /> TWITCH CHAT</span><span className={connected ? 'diagnostic-ok' : controller.status.state === 'error' ? 'diagnostic-warn' : ''}>{controller.status.state}</span></div>
@@ -17,10 +18,20 @@ export function PlatformPanel({ controller, nativeAvailable }: { controller: Pla
       <button className="output-preflight" disabled={!nativeAvailable || controller.connecting} onClick={connected ? () => void controller.disconnect() : () => void controller.connect()}><Radio size={14} />{controller.connecting ? 'Connecting…' : connected ? 'Disconnect chat' : 'Connect read-only chat'}</button>
       <small className={`connection-detail ${controller.status.state}`}><ShieldCheck size={12} />{controller.status.detail}</small>
     </section>
+    <section className="property-section platform-connection">
+      <div className="panel-label"><span><MessageSquareText size={12} /> YOUTUBE CHAT</span><span className={ytConnected ? 'diagnostic-ok' : controller.ytStatus.state === 'error' ? 'diagnostic-warn' : ''}>{controller.ytStatus.state}</span></div>
+      <p className="setting-note">Authenticated, read-only polling of the YouTube Data API. Super Chat, Super Sticker, and membership events appear alongside messages.</p>
+      <div className="platform-form">
+        <label>OAuth access token · youtube.readonly<input type="password" value={controller.ytToken} onChange={(event) => controller.setYtToken(event.target.value)} placeholder="Session only — not saved" autoComplete="off" /></label>
+        <label>Video ID <span className="label-hint">optional</span><input value={controller.ytVideoId} onChange={(event) => controller.setYtVideoId(event.target.value)} placeholder="Empty = your active broadcast" autoComplete="off" /></label>
+      </div>
+      <button className="output-preflight" disabled={!nativeAvailable || controller.ytConnecting} onClick={ytConnected ? () => void controller.disconnectYoutube() : () => void controller.connectYoutube()}><Radio size={14} />{controller.ytConnecting ? 'Connecting…' : ytConnected ? 'Disconnect chat' : 'Connect read-only chat'}</button>
+      <small className={`connection-detail ${controller.ytStatus.state}`}><ShieldCheck size={12} />{controller.ytStatus.detail}</small>
+    </section>
     <section className="property-section unified-chat">
       <div className="panel-label"><span>LIVE MESSAGES · {controller.messages.length}</span><button className="text-action" onClick={controller.clearChat}><Trash2 size={12} /> Clear</button></div>
       <div className="chat-message-list" aria-live="polite">
-        {controller.messages.length ? [...controller.messages].reverse().map((message) => <div key={message.id} className={message.kind !== 'message' ? 'chat-event' : ''}><p><b style={{ color: message.color }}>{message.author}</b>{message.amount ? <span>{message.amount}{message.kind === 'cheer' ? ' bits' : ''}</span> : null}</p><span>{message.text}</span></div>) : <p className="chat-empty">Real messages will appear here after Twitch authenticates the connection. No demo messages are injected.</p>}
+        {controller.messages.length ? [...controller.messages].reverse().map((message) => <div key={message.id} className={message.kind !== 'message' ? 'chat-event' : ''}><p><span className="chat-author"><span className={`chat-platform ${message.platform}`}>{message.platform === 'youtube' ? 'YT' : 'TW'}</span><b style={{ color: message.color }}>{message.author}</b></span>{message.amount ? <span>{message.amount}{message.kind === 'cheer' && message.platform === 'twitch' ? ' bits' : ''}</span> : null}</p><span>{message.text}</span></div>) : <p className="chat-empty">Real messages will appear here after Twitch or YouTube authenticates. No demo messages are injected.</p>}
       </div>
     </section>
     <section className="property-section alert-list">
@@ -40,7 +51,7 @@ export function PlatformPanel({ controller, nativeAvailable }: { controller: Pla
       <small className="connection-detail"><Check size={12} />Success is shown only for an HTTP 204 response from Twitch.</small>
     </details>
     <section className="property-section platform-coverage">
-      <div><b>YouTube</b><span><CircleAlert size={12} /> RTMP output ready · account API not configured</span></div>
+      <div><b>YouTube</b><span><Check size={12} /> RTMP output ready · chat via OAuth token</span></div>
       <div><b>Kick</b><span><CircleAlert size={12} /> RTMP output ready · account API not configured</span></div>
       <p>Chat, moderation, and metadata for these services require their own OAuth applications and account testing. Syrudas does not substitute simulated messages or publication states.</p>
     </section>

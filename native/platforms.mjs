@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { errorDetail, fetchWithRetry } from './http.mjs'
 
 const MAX_CHAT_LINE = 8192
+const YOUTUBE_API = 'https://www.googleapis.com/youtube/v3'
+const YOUTUBE_COLOR = '#ff5d5d'
+const MIN_POLL_MS = 1000
+const MAX_POLL_MS = 30_000
 
 function decodeTag(value = '') {
   return value.replace(/\\s/g, ' ').replace(/\\:/g, ';').replace(/\\r/g, '\r').replace(/\\n/g, '\n').replace(/\\\\/g, '\\')
@@ -130,6 +134,7 @@ export class TwitchChatClient {
 }
 
 export async function updateTwitchChannel(config) {
+
   const token = String(config?.token ?? '').replace(/^Bearer\s+/i, '').trim()
   const clientId = String(config?.clientId ?? '').trim()
   const broadcasterId = String(config?.broadcasterId ?? '').trim()
@@ -147,4 +152,160 @@ export async function updateTwitchChannel(config) {
     throw new Error(`Twitch rejected the update (${response.status})${detail ? `: ${detail}` : ''}`)
   }
   return { ok: true, message: 'Twitch confirmed the channel update' }
+}
+
+/**
+ * YouTube live chat reader. The Data API has no socket endpoint, so this
+ * polls liveChatMessages.list at the server-provided interval. Read-only:
+ * the API requires a separate scope (and quota) to post, so sending stays
+ * disabled, matching the Twitch client.
+ */
+export class YouTubeChatClient {
+  constructor({ onStatus, onMessage, onAlert }) {
+    this.onStatus = onStatus
+    this.onMessage = onMessage
+    this.onAlert = onAlert
+    this.active = false
+    this.token = ''
+    this.chatId = ''
+    this.label = ''
+    this.pageToken = ''
+    this.timer = null
+  }
+
+  status(state, detail) {
+    this.onStatus?.({ platform: 'youtube', state, channel: this.label, detail, readOnly: true })
+  }
+
+  async connect(config) {
+    const token = String(config?.token ?? '').replace(/^Bearer\s+/i, '').trim()
+    const videoId = String(config?.videoId ?? '').trim()
+    if (!token) throw new Error('YouTube requires an OAuth access token with the youtube.readonly scope')
+    if (videoId && !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) throw new Error('Enter a valid 11-character YouTube video ID, or leave it empty to use your active broadcast')
+    this.disconnect()
+    this.active = true
+    this.token = token
+    this.status('connecting', videoId ? 'Looking up the live chat for that video' : 'Looking for your active YouTube broadcast')
+    try {
+      const found = await this.resolveChat(videoId)
+      this.chatId = found.chatId
+      this.label = found.title
+    } catch (error) {
+      this.active = false
+      this.status('error', error instanceof Error ? error.message : 'YouTube chat could not connect')
+      throw error
+    }
+    this.status('connected', `Reading YouTube chat for "${this.label}"; sending is disabled`)
+    void this.poll()
+    return { ok: true }
+  }
+
+  async resolveChat(videoId) {
+    if (videoId) {
+      const data = await this.api(`videos?part=liveStreamingDetails,snippet&id=${videoId}`, 'Video lookup')
+      const video = data?.items?.[0]
+      const chatId = video?.liveStreamingDetails?.activeLiveChatId
+      if (!chatId) throw new Error('That video has no active live chat — is it a live stream that is currently live?')
+      return { chatId, title: String(video.snippet?.title ?? videoId).slice(0, 80) }
+    }
+    const data = await this.api('liveBroadcasts?part=snippet&broadcastStatus=active&mine=true&maxResults=1', 'Broadcast lookup')
+    const broadcast = data?.items?.[0]
+    const chatId = broadcast?.snippet?.liveChatId
+    if (!chatId) throw new Error('No active YouTube broadcast found on this account — start streaming first, or enter a video ID')
+    return { chatId, title: String(broadcast.snippet?.title ?? 'active broadcast').slice(0, 80) }
+  }
+
+  async api(pathAndQuery, label) {
+    const response = await fetchWithRetry(`${YOUTUBE_API}/${pathAndQuery}`, {
+      headers: { Authorization: `Bearer ${this.token}` },
+    }, { retries: 2, timeoutMs: 15_000, label })
+    if (response.status === 401) throw new Error('YouTube rejected the token. Use a current OAuth access token with the youtube.readonly scope.')
+    if (!response.ok) {
+      const detail = await errorDetail(response)
+      throw new Error(`${label} failed (${response.status})${detail ? `: ${detail}` : ''}`)
+    }
+    return response.json()
+  }
+
+  async poll() {
+    while (this.active) {
+      try {
+        const query = `liveChatMessages?liveChatId=${encodeURIComponent(this.chatId)}&part=snippet,authorDetails&maxResults=200${this.pageToken ? `&pageToken=${encodeURIComponent(this.pageToken)}` : ''}`
+        const data = await this.api(query, 'Chat poll')
+        this.pageToken = String(data?.nextPageToken ?? '')
+        for (const item of data?.items ?? []) this.handleItem(item)
+        const interval = Number(data?.pollingIntervalMillis) || 5000
+        await this.sleep(Math.min(MAX_POLL_MS, Math.max(MIN_POLL_MS, interval)))
+      } catch (error) {
+        if (!this.active) return
+        const message = error instanceof Error ? error.message : 'poll failed'
+        if (/rejected the token|invalid credentials/i.test(message)) {
+          this.active = false
+          this.status('error', message)
+          return
+        }
+        if (/liveChatEnded|liveChatClosed|live chat (has )?(ended|closed)/i.test(message)) {
+          this.active = false
+          this.status('disconnected', 'The YouTube live chat has ended')
+          return
+        }
+        if (/quota/i.test(message)) {
+          this.active = false
+          this.status('error', 'YouTube API quota exceeded for today. Chat polling uses ~1 unit per poll; try again after the daily reset.')
+          return
+        }
+        // Transient failure: keep polling with backoff.
+        this.status('reconnecting', `Chat poll failed (${message.slice(0, 120)}); retrying`)
+        await this.sleep(MAX_POLL_MS)
+      }
+    }
+  }
+
+  handleItem(item) {
+    const snippet = item?.snippet ?? {}
+    const author = item?.authorDetails ?? {}
+    const name = String(author.displayName ?? 'Viewer').slice(0, 80)
+    const timestamp = Date.parse(snippet.publishedAt ?? '') || Date.now()
+    const base = { id: String(item.id ?? randomUUID()), platform: 'youtube', author: name, color: YOUTUBE_COLOR, timestamp }
+    const type = String(snippet.type ?? '')
+    if (type === 'textMessageEvent') {
+      const text = String(snippet.textMessageDetails?.messageText ?? snippet.displayMessage ?? '').slice(0, 500)
+      if (text) this.onMessage?.({ ...base, text, kind: 'message' })
+      return
+    }
+    if (type === 'superChatEvent' || type === 'superStickerEvent') {
+      const details = snippet.superChatDetails ?? snippet.superStickerDetails ?? {}
+      const amount = Math.round(Number(details.amountMicros ?? 0) / 1e6) || undefined
+      const display = String(details.amountDisplayString ?? '').trim()
+      const text = String(snippet.displayMessage ?? '').slice(0, 500) || (display ? `Sent ${display}` : 'Sent a Super Chat')
+      const message = { ...base, text, kind: 'cheer', amount }
+      this.onMessage?.(message)
+      this.onAlert?.({ ...message, text: display ? `Super Chat ${display}${text && text !== `Sent ${display}` ? `: ${text}` : ''}` : text })
+      return
+    }
+    if (type === 'newSponsorEvent' || type === 'membershipGiftingEvent' || type === 'giftMembershipReceivedEvent') {
+      const text = String(snippet.displayMessage ?? 'New channel member').slice(0, 500)
+      const message = { ...base, text, kind: 'subscription' }
+      this.onMessage?.(message)
+      this.onAlert?.(message)
+    }
+  }
+
+  sleep(ms) {
+    return new Promise((resolve) => {
+      this.timer = setTimeout(resolve, ms)
+      this.timer.unref?.()
+    })
+  }
+
+  disconnect() {
+    this.active = false
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.token = ''
+    this.chatId = ''
+    this.pageToken = ''
+    if (this.label) this.status('disconnected', 'YouTube chat disconnected')
+    this.label = ''
+  }
 }

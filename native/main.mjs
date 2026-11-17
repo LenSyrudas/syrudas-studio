@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { NativeEncoder } from './encoder.mjs'
 import { saveWebmReplay } from './replay.mjs'
-import { TwitchChatClient, updateTwitchChannel } from './platforms.mjs'
+import { TwitchChatClient, YouTubeChatClient, updateTwitchChannel } from './platforms.mjs'
 import { BrowserSourceManager } from './browser-sources.mjs'
 import { GameCaptureManager, gameCaptureAvailable } from './gamecap.mjs'
 import { AppAudioManager, appAudioAvailable, listAppAudioSessions } from './appaudio.mjs'
@@ -57,6 +57,11 @@ const sendPlatform = (channel, payload) => {
 }
 const cleanMessage = (message) => ({ ...message, author: String(message.author).slice(0, 80), text: String(message.text).slice(0, 500) })
 const twitchChat = new TwitchChatClient({
+  onStatus: (status) => sendPlatform('syrudas:platform-status', status),
+  onMessage: (message) => sendPlatform('syrudas:chat-message', cleanMessage(message)),
+  onAlert: (message) => sendPlatform('syrudas:chat-alert', cleanMessage(message)),
+})
+const youtubeChat = new YouTubeChatClient({
   onStatus: (status) => sendPlatform('syrudas:platform-status', status),
   onMessage: (message) => sendPlatform('syrudas:chat-message', cleanMessage(message)),
   onAlert: (message) => sendPlatform('syrudas:chat-alert', cleanMessage(message)),
@@ -160,7 +165,7 @@ else {
   })
 }
 
-app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); virtualCamera.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); youtubeChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); virtualCamera.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('syrudas:engine-info', async () => ({
@@ -474,6 +479,17 @@ ipcMain.handle('syrudas:twitch-connect', async (_event, config) => {
   }
 })
 ipcMain.handle('syrudas:twitch-disconnect', async () => { twitchChat.disconnect(); return { ok: true } })
+ipcMain.handle('syrudas:youtube-connect', async (_event, config) => {
+  try {
+    return await youtubeChat.connect({
+      token: String(config?.token ?? '').slice(0, 2048),
+      videoId: String(config?.videoId ?? '').slice(0, 20),
+    })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'YouTube chat could not connect' }
+  }
+})
+ipcMain.handle('syrudas:youtube-disconnect', async () => { youtubeChat.disconnect(); return { ok: true } })
 ipcMain.handle('syrudas:twitch-update-channel', async (_event, config) => {
   try {
     return await updateTwitchChannel({

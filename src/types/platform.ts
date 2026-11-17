@@ -1,6 +1,6 @@
 export interface ChatMessage {
   id: string
-  platform: 'twitch'
+  platform: 'twitch' | 'youtube'
   author: string
   text: string
   color: string
@@ -10,7 +10,7 @@ export interface ChatMessage {
 }
 
 export interface PlatformConnection {
-  platform: 'twitch'
+  platform: 'twitch' | 'youtube'
   state: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error'
   channel: string
   detail: string
