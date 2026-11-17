@@ -9,6 +9,7 @@ import { TwitchChatClient, updateTwitchChannel } from './platforms.mjs'
 import { BrowserSourceManager } from './browser-sources.mjs'
 import { GameCaptureManager, gameCaptureAvailable } from './gamecap.mjs'
 import { AppAudioManager, appAudioAvailable, listAppAudioSessions } from './appaudio.mjs'
+import { VirtualCameraManager, virtualCameraAvailable, virtualCameraInstalled, installVirtualCamera, uninstallVirtualCamera } from './vcam.mjs'
 import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
 import { RemoteControlServer } from './remote.mjs'
 
@@ -71,6 +72,9 @@ const gameCaptures = new GameCaptureManager(
 const appAudio = new AppAudioManager(
   (pcm) => sendPlatform('syrudas:appaudio-pcm', pcm),
   (status) => sendPlatform('syrudas:appaudio-status', status),
+)
+const virtualCamera = new VirtualCameraManager(
+  (status) => sendPlatform('syrudas:vcam-status', status),
 )
 
 function sendStatus(status, session = 'main') {
@@ -156,7 +160,7 @@ else {
   })
 }
 
-app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); virtualCamera.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('syrudas:engine-info', async () => ({
@@ -195,6 +199,14 @@ ipcMain.handle('syrudas:appaudio-start', async (_event, config) => appAudio.star
 ipcMain.handle('syrudas:appaudio-stop', async (_event, id) => appAudio.stop(id))
 ipcMain.handle('syrudas:appaudio-available', async () => ({ ok: true, available: appAudioAvailable() }))
 ipcMain.handle('syrudas:appaudio-list', async () => listAppAudioSessions())
+
+ipcMain.handle('syrudas:vcam-available', async () => ({ ok: true, available: virtualCameraAvailable() }))
+ipcMain.handle('syrudas:vcam-installed', async () => ({ ok: true, installed: await virtualCameraInstalled() }))
+ipcMain.handle('syrudas:vcam-install', async () => installVirtualCamera())
+ipcMain.handle('syrudas:vcam-uninstall', async () => uninstallVirtualCamera())
+ipcMain.handle('syrudas:vcam-start', async (_event, config) => virtualCamera.start(config))
+ipcMain.handle('syrudas:vcam-stop', async () => virtualCamera.stop())
+ipcMain.on('syrudas:vcam-frame', (_event, frame) => virtualCamera.pushFrame(frame))
 
 function sanitizeMultitrackTracks(input) {
   return input

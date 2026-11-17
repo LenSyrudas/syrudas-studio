@@ -4,7 +4,7 @@ import {
   Check, ChevronDown, CircleHelp, Clapperboard, Copy, Download, Expand, Eye, EyeOff,
   FileVideo, FolderOpen, Gamepad2, Gauge, Globe2, Grid2X2, Image, Keyboard, Layers3, Lock, MessageSquareText, Mic,
   MonitorUp, MousePointer2, Plus, Radio, Redo2, RefreshCw, Settings2,
-  Shapes, Smartphone, Sparkles, Square, Timer, Trash2, Type, Undo2, Unlock, Video, Volume2, VolumeX, Wifi, Workflow, X, Zap,
+  Shapes, Smartphone, Sparkles, Square, Timer, Trash2, Type, Undo2, Unlock, Video, Volume2, VolumeX, Webcam, Wifi, Workflow, X, Zap,
 } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { StudioCanvas } from './components/StudioCanvas'
@@ -26,6 +26,7 @@ import { usePlatforms } from './hooks/usePlatforms'
 import { useBrowserSources } from './hooks/useBrowserSources'
 import { useGameCapture } from './hooks/useGameCapture'
 import { useAppAudio } from './hooks/useAppAudio'
+import { useVirtualCamera } from './hooks/useVirtualCamera'
 import { destinationHealthLabel } from './destinationHealth'
 import { clampToPlatformProfile, getCompatibilityIssues, getPlatformProfile } from './platformProfiles'
 import { effectiveEncoder, multitrackLadder, normalizeAudioOverride } from './encoderGroups'
@@ -83,6 +84,7 @@ function App() {
   const browserSources = useBrowserSources(baseStudio.scenes)
   const gameCapture = useGameCapture(baseStudio.scenes)
   useAppAudio(baseStudio.sources, baseStudio.updateSource)
+  const virtualCamera = useVirtualCamera(canvasRef)
   const platforms = usePlatforms()
   const productionRecording = useProductionRecording(canvasRef, baseStudio.encoder, baseStudio.getProgramAudioStream)
   const studio = useMemo(() => ({ ...baseStudio, ...productionRecording }), [baseStudio, productionRecording])
@@ -596,6 +598,19 @@ function App() {
             {studio.recording ? <Square size={13} fill="currentColor" /> : <span className="record-dot" />}
             {studio.recording ? formatTime(studio.recordingElapsed) : 'Record'}
           </button>
+          {window.syrudasNative?.virtualCameraAvailable && (
+            <button
+              className={`vcam-button ${virtualCamera.state === 'live' ? 'vcam-live' : ''}`}
+              title={virtualCamera.installed === false ? 'Install the virtual camera device (one-time, needs admin)' : 'Send the program output to apps as a webcam (OBS Virtual Camera)'}
+              onClick={async () => {
+                if (virtualCamera.state === 'live' || virtualCamera.state === 'starting') { await virtualCamera.stop(); return }
+                if (virtualCamera.installed === false) { await virtualCamera.install(); return }
+                await virtualCamera.start()
+              }}
+            >
+              <Webcam size={15} /> {virtualCamera.state === 'live' ? 'VCam on' : virtualCamera.state === 'starting' ? 'Starting…' : virtualCamera.installed === false ? 'Install vcam' : 'Virtual cam'}
+            </button>
+          )}
           <button className={`multi-button ${native.nativeLive ? 'native-live' : ''}`} onClick={() => setMultiOpen(true)}><Radio size={16} /> {native.nativeLive ? 'LIVE' : native.nativeStatus.state === 'starting' ? 'Starting…' : native.nativeStatus.state === 'stopping' ? 'Stopping…' : 'Multistream'} <ChevronDown size={14} /></button>
         </div>
       </header>

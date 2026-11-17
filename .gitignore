@@ -39,3 +39,5 @@ native/gamecap/bin/
 native/appaudio/bin/*.obj
 native/appaudio/bin/*.exp
 native/appaudio/bin/*.lib
+
+native/vcam/bin/

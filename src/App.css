@@ -57,6 +57,9 @@
 .record-button { border: 1px solid #3a433b; color: #e5eae3; background: #1c231e; font-family: 'DM Mono', monospace; }
 .record-button:hover { background: #283128; }
 .record-button.recording { color: #ffd6d0; background: #48231f; border-color: #84443c; }
+.vcam-button { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 5px; padding: 0 13px; font-size: 11px; font-weight: 700; border: 1px solid #3a433b; color: #e5eae3; background: #1c231e; font-family: 'DM Mono', monospace; transition: background 150ms, color 150ms; }
+.vcam-button:hover { background: #283128; }
+.vcam-button.vcam-live { color: #cfe8ff; background: #1d2f42; border-color: #39618c; }
 .record-dot { width: 8px; height: 8px; display: inline-block; flex: 0 0 8px; border-radius: 50%; background: #ff6459; box-shadow: 0 0 0 3px rgba(255,100,89,.1); }
 .recording .record-dot { animation: pulse 1.4s ease-in-out infinite; }
 .multi-button { border: 0; color: #192013; background: var(--lime); }

@@ -108,4 +108,16 @@ contextBridge.exposeInMainWorld('syrudasNative', {
     ipcRenderer.on('syrudas:appaudio-pcm', wrapped)
     return () => ipcRenderer.removeListener('syrudas:appaudio-pcm', wrapped)
   },
+  virtualCameraAvailable: () => ipcRenderer.invoke('syrudas:vcam-available'),
+  virtualCameraInstalled: () => ipcRenderer.invoke('syrudas:vcam-installed'),
+  installVirtualCamera: () => ipcRenderer.invoke('syrudas:vcam-install'),
+  uninstallVirtualCamera: () => ipcRenderer.invoke('syrudas:vcam-uninstall'),
+  startVirtualCamera: (config) => ipcRenderer.invoke('syrudas:vcam-start', config),
+  stopVirtualCamera: () => ipcRenderer.invoke('syrudas:vcam-stop'),
+  sendVirtualCameraFrame: (frame) => ipcRenderer.send('syrudas:vcam-frame', frame),
+  onVirtualCameraStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:vcam-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:vcam-status', wrapped)
+  },
 })

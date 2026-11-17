@@ -196,6 +196,14 @@ interface SyrudasNativeBridge {
   stopAppAudio: (id: string) => Promise<NativeResult>
   onAppAudioStatus: (listener: (status: AppAudioStatus) => void) => () => void
   onAppAudioPcm: (listener: (packet: AppAudioPcm) => void) => () => void
+  virtualCameraAvailable: () => Promise<{ ok: boolean; available?: boolean }>
+  virtualCameraInstalled: () => Promise<{ ok: boolean; installed?: boolean }>
+  installVirtualCamera: () => Promise<NativeResult>
+  uninstallVirtualCamera: () => Promise<NativeResult>
+  startVirtualCamera: (config: { width: number; height: number; fps: number }) => Promise<NativeResult>
+  stopVirtualCamera: () => Promise<NativeResult>
+  sendVirtualCameraFrame: (frame: VirtualCameraFrame) => void
+  onVirtualCameraStatus: (listener: (status: VirtualCameraStatus) => void) => () => void
 }
 
 export interface AppAudioSession {
@@ -214,6 +222,24 @@ export interface AppAudioStatus {
 export interface AppAudioPcm {
   id: string
   /** Interleaved float32 stereo PCM at 48 kHz. */
+  data: ArrayBuffer
+}
+
+export interface VirtualCameraStatus {
+  state: string
+  message?: string
+  width?: number
+  height?: number
+  frames?: number
+}
+
+export interface VirtualCameraFrame {
+  width: number
+  height: number
+  /** Pixel format of `data`: 'NV12' (1.5 bpp) or 'RGBA' | 'BGRA' | 'BGRX' | 'RGBX' (4 bpp). Defaults to NV12. */
+  format?: string
+  timestamp: number
+  /** Raw frame payload: NV12 (Y plane + interleaved UV) or packed RGB-family pixels. */
   data: ArrayBuffer
 }
 
