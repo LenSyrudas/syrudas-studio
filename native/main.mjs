@@ -7,6 +7,7 @@ import { NativeEncoder } from './encoder.mjs'
 import { saveWebmReplay } from './replay.mjs'
 import { TwitchChatClient, updateTwitchChannel } from './platforms.mjs'
 import { BrowserSourceManager } from './browser-sources.mjs'
+import { GameCaptureManager, gameCaptureAvailable } from './gamecap.mjs'
 import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
 import { RemoteControlServer } from './remote.mjs'
 
@@ -61,6 +62,10 @@ const twitchChat = new TwitchChatClient({
 const browserSources = new BrowserSourceManager(
   (frame) => sendPlatform('syrudas:browser-frame', frame),
   (error) => sendPlatform('syrudas:browser-error', error),
+)
+const gameCaptures = new GameCaptureManager(
+  (frame) => sendPlatform('syrudas:gamecap-frame', frame),
+  (status) => sendPlatform('syrudas:gamecap-status', status),
 )
 
 function sendStatus(status, session = 'main') {
@@ -146,7 +151,7 @@ else {
   })
 }
 
-app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('syrudas:engine-info', async () => ({
@@ -176,6 +181,10 @@ ipcMain.handle('syrudas:capture-select', async (_event, id) => {
   requestedCaptureId = String(id ?? '').slice(0, 200)
   return { ok: true }
 })
+
+ipcMain.handle('syrudas:gamecap-start', async (_event, config) => gameCaptures.start(config))
+ipcMain.handle('syrudas:gamecap-stop', async (_event, id) => gameCaptures.stop(id))
+ipcMain.handle('syrudas:gamecap-available', async () => ({ ok: true, available: gameCaptureAvailable() }))
 
 function sanitizeMultitrackTracks(input) {
   return input

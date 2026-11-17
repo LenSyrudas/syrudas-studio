@@ -1,4 +1,4 @@
-export type LayerType = 'camera' | 'screen' | 'text' | 'image' | 'chat' | 'timer' | 'shape' | 'media' | 'alert' | 'browser'
+export type LayerType = 'camera' | 'screen' | 'text' | 'image' | 'chat' | 'timer' | 'shape' | 'media' | 'alert' | 'browser' | 'game'
 
 export interface StudioLayer {
   id: string
@@ -34,6 +34,12 @@ export interface StudioLayer {
   chromaColor?: string
   chromaSimilarity?: number
   loop?: boolean
+  /** Game capture: exact window title to hook (exclusive-fullscreen capable). */
+  gameTitle?: string
+  /** Game capture: optional executable basename filter, e.g. "game.exe". */
+  gameExe?: string
+  /** Game capture: hook whichever fullscreen game is in front instead of a fixed window. */
+  gameAnyFullscreen?: boolean
 }
 
 export interface RenderStats {

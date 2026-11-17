@@ -185,6 +185,27 @@ interface SyrudasNativeBridge {
   onHotkey: (listener: (action: string) => void) => () => void
   onStatus: (listener: (status: NativeStatus) => void) => () => void
   onRecordingStatus: (listener: (status: NativeRecordingStatus) => void) => () => void
+  gameCaptureAvailable: () => Promise<{ ok: boolean; available?: boolean }>
+  startGameCapture: (config: { id: string; title?: string; exe?: string; anyFullscreen?: boolean }) => Promise<NativeResult & { id?: string }>
+  stopGameCapture: (id: string) => Promise<NativeResult>
+  onGameCaptureStatus: (listener: (status: GameCaptureStatus) => void) => () => void
+  onGameFrame: (listener: (frame: GameCaptureFrame) => void) => () => void
+}
+
+export interface GameCaptureStatus {
+  id: string
+  state: string
+  message?: string
+  frames?: number
+  detail?: Record<string, unknown>
+}
+
+export interface GameCaptureFrame {
+  id: string
+  width: number
+  height: number
+  /** NV12 payload (Y plane followed by interleaved UV plane). */
+  data: Uint8Array
 }
 
 declare global {

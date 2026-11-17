@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   Activity, AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, AudioLines, Camera,
   Check, ChevronDown, CircleHelp, Clapperboard, Copy, Download, Expand, Eye, EyeOff,
-  FileVideo, FolderOpen, Gauge, Globe2, Grid2X2, Image, Keyboard, Layers3, Lock, MessageSquareText, Mic,
+  FileVideo, FolderOpen, Gamepad2, Gauge, Globe2, Grid2X2, Image, Keyboard, Layers3, Lock, MessageSquareText, Mic,
   MonitorUp, MousePointer2, Plus, Radio, Redo2, RefreshCw, Settings2,
   Shapes, Smartphone, Sparkles, Square, Timer, Trash2, Type, Undo2, Unlock, Video, Volume2, VolumeX, Wifi, Workflow, X, Zap,
 } from 'lucide-react'
@@ -24,6 +24,7 @@ import { useProjectManager } from './hooks/useProjectManager'
 import { useProductionRecording } from './hooks/useProductionRecording'
 import { usePlatforms } from './hooks/usePlatforms'
 import { useBrowserSources } from './hooks/useBrowserSources'
+import { useGameCapture } from './hooks/useGameCapture'
 import { destinationHealthLabel } from './destinationHealth'
 import { clampToPlatformProfile, getCompatibilityIssues, getPlatformProfile } from './platformProfiles'
 import { effectiveEncoder, multitrackLadder, normalizeAudioOverride } from './encoderGroups'
@@ -79,6 +80,7 @@ function App() {
   const stageRef = useRef<HTMLDivElement>(null)
   const baseStudio = useStudio()
   const browserSources = useBrowserSources(baseStudio.scenes)
+  const gameCapture = useGameCapture(baseStudio.scenes)
   const platforms = usePlatforms()
   const productionRecording = useProductionRecording(canvasRef, baseStudio.encoder, baseStudio.getProgramAudioStream)
   const studio = useMemo(() => ({ ...baseStudio, ...productionRecording }), [baseStudio, productionRecording])
@@ -558,7 +560,7 @@ function App() {
   }
 
   const layerIcon = (type: LayerType) => {
-    const icons = { camera: Camera, screen: MonitorUp, text: Type, image: Image, chat: MessageSquareText, timer: Timer, shape: Shapes, media: FileVideo, alert: Radio, browser: Globe2 }
+    const icons = { camera: Camera, screen: MonitorUp, text: Type, image: Image, chat: MessageSquareText, timer: Timer, shape: Shapes, media: FileVideo, alert: Radio, browser: Globe2, game: Gamepad2 }
     const Icon = icons[type]
     return <Icon size={14} />
   }
@@ -752,6 +754,7 @@ function App() {
                   selectedLayerId={vertical.selectedLayerId} showSafe={showSafe} onSelect={vertical.setSelectedLayerId}
                   onUpdate={(id, patch) => vertical.updateLayer(id, patch)} onBeginChange={() => undefined} onEndChange={() => undefined}
                   chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                  gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
                 /></div>
               </div>
             ) : (
@@ -762,12 +765,14 @@ function App() {
                 selectedLayerId={studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange}
                 chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>}
               <div className="program-stage" ref={stageRef}>{studioMode && <div className="stage-pane-label"><span className="program-dot" /> PROGRAM <b>{programScene.name}</b></div>}<StudioCanvas
                 canvasRef={canvasRef} scene={studioMode ? programScene : studio.activeScene} sources={studio.sources} encoder={studio.encoder}
                 selectedLayerId={studioMode ? null : studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange} statsRef={renderStatsRef}
                 chatMessages={platforms.messages} alerts={platforms.alerts} browserFrames={browserSources.frames}
+                gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>
             </div>
             )}
@@ -1014,6 +1019,7 @@ function App() {
         open={captureOpen} initialTab={captureTab} devices={studio.devices}
         onOpenChange={setCaptureOpen} onRefresh={() => studio.refreshDevices(true)}
         onConnectScreen={studio.connectScreen} onConnectCamera={studio.connectCamera} onConnectAudio={studio.connectMicrophone}
+        onConnectGame={studio.connectGame}
       />
 
       <StreamPreflight

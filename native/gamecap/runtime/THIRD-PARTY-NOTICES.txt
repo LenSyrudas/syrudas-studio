@@ -1,0 +1,29 @@
+THIRD-PARTY NOTICES
+===================
+
+This directory contains unmodified binary components of OBS Studio 33.0.1
+(libobs, win-capture, and their runtime dependencies), used by Syrudas solely
+for hook-based game capture.
+
+OBS Studio
+----------
+Copyright (C) 2012-2025 Lain Bailey and the OBS Project contributors.
+Licensed under the GNU General Public License, version 2 (GPLv2).
+Project and complete corresponding source code:
+  https://github.com/obsproject/obs-studio (tag: 33.0.1)
+
+Syrudas loads these components at runtime as separate programs/libraries and
+does not modify them. The Syrudas game-capture helper
+(syrudas-gamecap.exe) that links against libobs is distributed under the
+GPLv2 as well; its source code ships with the Syrudas source tree under
+native/gamecap/src/.
+
+Bundled OBS runtime libraries carry their own licenses (FFmpeg LGPL/GPL,
+x264 GPL, libcurl MIT-style, zlib, w32-pthreads, libsrt, librist); see the
+licenses page of each respective project for details:
+  https://ffmpeg.org/legal.html
+  https://www.videolan.org/developers/x264.html
+  https://curl.se/docs/copyright.html
+  https://zlib.net/
+  https://github.com/savoirfairelinux/srt (MPL-2.0)
+  https://code.videolan.org/rist/librist (BSD-2-Clause)

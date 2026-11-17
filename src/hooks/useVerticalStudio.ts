@@ -87,7 +87,7 @@ export function useVerticalStudio() {
   }, [activeSceneId])
 
   const addLayer = useCallback((type: LayerType, extra: Partial<StudioLayer> = {}) => {
-    const labels: Record<LayerType, string> = { camera: 'Camera', screen: 'Display', text: 'Text', image: 'Image', chat: 'Chat', timer: 'Countdown', shape: 'Shape', media: 'Media', alert: 'Live alerts', browser: 'Browser' }
+    const labels: Record<LayerType, string> = { camera: 'Camera', screen: 'Display', text: 'Text', image: 'Image', chat: 'Chat', timer: 'Countdown', shape: 'Shape', media: 'Media', alert: 'Live alerts', browser: 'Browser', game: 'Game capture' }
     const layer: StudioLayer = {
       id: uid(), name: `${labels[type]} ${activeScene.layers.filter((item) => item.type === type).length + 1}`, type,
       x: type === 'text' ? 90 : 190, y: type === 'text' ? 700 : 480,

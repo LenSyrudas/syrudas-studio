@@ -31,3 +31,6 @@ native/.encoder-test/
 *.njsproj
 *.sln
 *.sw?
+
+# Game capture build intermediates (rebuild via native/gamecap/build.cmd)
+native/gamecap/bin/

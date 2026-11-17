@@ -141,7 +141,7 @@ export function useStudio() {
   }, [])
 
   const addLayer = useCallback((type: LayerType, extra: Partial<StudioLayer> = {}) => {
-    const labels: Record<LayerType, string> = { camera: 'Camera', screen: 'Display', text: 'Text', image: 'Image', chat: 'Chat', timer: 'Countdown', shape: 'Shape', media: 'Media', alert: 'Live alerts', browser: 'Browser' }
+    const labels: Record<LayerType, string> = { camera: 'Camera', screen: 'Display', text: 'Text', image: 'Image', chat: 'Chat', timer: 'Countdown', shape: 'Shape', media: 'Media', alert: 'Live alerts', browser: 'Browser', game: 'Game capture' }
     const layer: StudioLayer = {
       id: uid(), name: `${labels[type]} ${activeScene.layers.filter((item) => item.type === type).length + 1}`, type,
       x: type === 'text' ? 180 : 610, y: type === 'text' ? 390 : 260,
@@ -273,6 +273,19 @@ export function useStudio() {
       toast.error(error instanceof Error ? error.message : 'Screen capture was not started')
     }
   }, [attachVideoSource])
+
+  const connectGame = useCallback(async (title?: string, anyFullscreen = false) => {
+    if (!window.syrudasNative?.startGameCapture) {
+      toast.error('Game capture needs the Syrudas Windows app')
+      return
+    }
+    addLayer('game', {
+      name: anyFullscreen ? 'Game capture (fullscreen)' : `Game: ${title}`,
+      gameTitle: title, gameAnyFullscreen: anyFullscreen,
+      x: 120, y: 100, width: 1320, height: 780, fit: 'contain',
+    })
+    toast.success(anyFullscreen ? 'Game capture will hook the next fullscreen game' : `Game capture hooking "${title}"`)
+  }, [addLayer])
 
   const connectMicrophone = useCallback(async (deviceId?: string) => {
     try {
@@ -456,7 +469,7 @@ export function useStudio() {
     scenes, activeScene, activeSceneId, setActiveSceneId, selectedLayer, selectedLayerId, setSelectedLayerId,
     sources, devices, refreshDevices, encoder, setEncoder, destinations, setDestinations, enabledDestinations, addDestination, presets, setPresets,
     updateLayer, beginLayerChange, endLayerChange, addLayer, deleteLayer, reorderLayer, copyLayer, pasteLayer,
-    addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
+    addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
     getProgramAudioStream, getVerticalAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere,
     micLevel, audioLevels, micVolume, setMicVolume, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0,
   }

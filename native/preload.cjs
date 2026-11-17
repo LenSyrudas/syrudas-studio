@@ -81,4 +81,17 @@ contextBridge.exposeInMainWorld('syrudasNative', {
     ipcRenderer.on('syrudas:recording-status', wrapped)
     return () => ipcRenderer.removeListener('syrudas:recording-status', wrapped)
   },
+  gameCaptureAvailable: () => ipcRenderer.invoke('syrudas:gamecap-available'),
+  startGameCapture: (config) => ipcRenderer.invoke('syrudas:gamecap-start', config),
+  stopGameCapture: (id) => ipcRenderer.invoke('syrudas:gamecap-stop', id),
+  onGameCaptureStatus: (listener) => {
+    const wrapped = (_event, status) => listener(status)
+    ipcRenderer.on('syrudas:gamecap-status', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:gamecap-status', wrapped)
+  },
+  onGameFrame: (listener) => {
+    const wrapped = (_event, frame) => listener(frame)
+    ipcRenderer.on('syrudas:gamecap-frame', wrapped)
+    return () => ipcRenderer.removeListener('syrudas:gamecap-frame', wrapped)
+  },
 })

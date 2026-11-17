@@ -3,7 +3,7 @@ import { Camera, MonitorUp, Mic, AppWindow, RefreshCw, Plus, Gamepad2 } from 'lu
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import type { CaptureDevice } from '../types/studio'
 
-type CaptureTab = 'screen' | 'window' | 'camera' | 'audio'
+type CaptureTab = 'screen' | 'window' | 'camera' | 'audio' | 'game'
 
 interface CaptureSourceDialogProps {
   open: boolean
@@ -14,16 +14,18 @@ interface CaptureSourceDialogProps {
   onConnectScreen: (id?: string, name?: string, kind?: 'screen' | 'window') => Promise<void>
   onConnectCamera: (id?: string) => Promise<void>
   onConnectAudio: (id?: string) => Promise<void>
+  onConnectGame: (title?: string, anyFullscreen?: boolean) => Promise<void>
 }
 
 const tabs: { id: CaptureTab; label: string; icon: typeof MonitorUp }[] = [
   { id: 'screen', label: 'Displays', icon: MonitorUp },
   { id: 'window', label: 'Windows', icon: AppWindow },
+  { id: 'game', label: 'Games', icon: Gamepad2 },
   { id: 'camera', label: 'Cameras', icon: Camera },
   { id: 'audio', label: 'Audio inputs', icon: Mic },
 ]
 
-export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, onRefresh, onConnectScreen, onConnectCamera, onConnectAudio }: CaptureSourceDialogProps) {
+export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, onRefresh, onConnectScreen, onConnectCamera, onConnectAudio, onConnectGame }: CaptureSourceDialogProps) {
   const [tab, setTab] = useState<CaptureTab>(initialTab)
   const [loading, setLoading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -47,7 +49,8 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
   const connect = async (device: CaptureDevice) => {
     setBusyId(device.id)
     try {
-      if (device.kind === 'camera') await onConnectCamera(device.id)
+      if (tab === 'game') await onConnectGame(device.name)
+      else if (device.kind === 'camera') await onConnectCamera(device.id)
       else if (device.kind === 'audio') await onConnectAudio(device.id)
       else await onConnectScreen(device.id, device.name, device.kind)
       onOpenChange(false)
@@ -57,7 +60,7 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
   }
 
   const visible = devices
-    .filter((device) => device.kind === tab)
+    .filter((device) => device.kind === (tab === 'game' ? 'window' : tab))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
 
   return (
@@ -80,14 +83,30 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
             </div>
           </div>
         )}
+        {tab === 'game' && (
+          <div className="capture-game-tip" role="note">
+            <Gamepad2 size={16} />
+            <div>
+              <b>Hook-based game capture</b>
+              <span>Captures straight from the game's graphics pipeline — works in <b>exclusive fullscreen</b>, keeps the game's frame rate, and ignores anything drawn on top of the window.</span>
+            </div>
+          </div>
+        )}
         <div className="capture-grid">
+          {tab === 'game' && (
+            <button className="capture-source" disabled={busyId !== null} onClick={() => { setBusyId('__any'); void onConnectGame(undefined, true).then(() => onOpenChange(false)).finally(() => setBusyId(null)) }}>
+              <div className="capture-device-icon"><Gamepad2 size={28} /></div>
+              <span>Any fullscreen game</span>
+              <small>{busyId === '__any' ? 'Connecting…' : 'Hooks whatever game goes fullscreen next'}</small>
+            </button>
+          )}
           {visible.map((device) => (
             <button className="capture-source" key={`${device.kind}-${device.id}`} disabled={busyId !== null} onClick={() => void connect(device)}>
               {device.thumbnail
                 ? <span className="capture-thumb"><img src={device.thumbnail} alt="" />{device.appIcon && <img className="capture-app-icon" src={device.appIcon} alt="" />}</span>
                 : <div className="capture-device-icon">{tab === 'camera' ? <Camera size={28} /> : tab === 'audio' ? <Mic size={28} /> : <MonitorUp size={28} />}</div>}
               <span>{device.name}</span>
-              <small>{busyId === device.id ? 'Connecting…' : device.kind === 'window' ? 'Window capture · borderless for games' : device.kind === 'screen' ? 'Display + system audio' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
+              <small>{busyId === device.id ? 'Connecting…' : tab === 'game' ? 'Game capture · works in fullscreen' : device.kind === 'window' ? 'Window capture · borderless for games' : device.kind === 'screen' ? 'Display + system audio' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
             </button>
           ))}
         </div>

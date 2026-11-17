@@ -2,6 +2,7 @@ import { useEffect, useRef, type MutableRefObject, type PointerEvent as ReactPoi
 import type { EncoderSettings, MediaSource, RenderStats, Scene, StudioLayer } from '../types/studio'
 import type { ChatMessage } from '../types/platform'
 import type { BrowserFrame } from '../hooks/useBrowserSources'
+import type { GameFrame } from '../hooks/useGameCapture'
 
 interface StudioCanvasProps {
   canvasRef: RefObject<HTMLCanvasElement | null>
@@ -18,6 +19,9 @@ interface StudioCanvasProps {
   chatMessages?: ChatMessage[]
   alerts?: ChatMessage[]
   browserFrames?: MutableRefObject<Map<string, BrowserFrame>>
+  gameFrames?: MutableRefObject<Map<string, GameFrame>>
+  /** Per-layer status text for game capture layers (empty string = live). */
+  gameStatuses?: Record<string, string>
   /** Logical coordinate space of the canvas. Defaults to landscape 1920×1080. */
   logicalWidth?: number
   logicalHeight?: number
@@ -59,7 +63,7 @@ function parseHex(color: string) {
   return [0, 2, 4].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16) || 0)
 }
 
-export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, statsRef, chatMessages = [], alerts = [], browserFrames, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
+export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, statsRef, chatMessages = [], alerts = [], browserFrames, gameFrames, gameStatuses = {}, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const imagesRef = useRef(new Map<string, HTMLImageElement>())
   const videosRef = useRef(new Map<string, HTMLVideoElement>())
@@ -217,6 +221,22 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
           ctx.font = '400 18px Manrope'
           ctx.fillText(window.syrudasNative ? 'Loading real frames into the program canvas…' : 'Open the Windows app to render browser sources', x + 28, y + 82, layer.width - 56)
         }
+      } else if (layer.type === 'game') {
+        const frame = gameFrames?.current.get(layer.id)
+        if (frame) {
+          drawCover(ctx, frame.frame, frame.width, frame.height, x, y, layer.width, layer.height, layer)
+        } else {
+          ctx.fillStyle = '#0d1216'
+          ctx.fillRect(x, y, layer.width, layer.height)
+          ctx.strokeStyle = '#3d4a35'
+          ctx.strokeRect(x, y, layer.width, layer.height)
+          ctx.fillStyle = '#d9ff63'
+          ctx.font = '600 22px DM Mono'
+          ctx.fillText('GAME CAPTURE', x + 28, y + 46, layer.width - 56)
+          ctx.fillStyle = '#94a08d'
+          ctx.font = '400 18px Manrope'
+          ctx.fillText(gameStatuses[layer.id] || (window.syrudasNative ? 'Hooking the game — frames appear here once it renders' : 'Game capture needs the Syrudas Windows app'), x + 28, y + 82, layer.width - 56)
+        }
       } else if (layer.type === 'shape') {
         ctx.fillStyle = layer.backgroundColor ?? '#d9ff63'
         roundedRect(ctx, x, y, layer.width, layer.height, Math.min(8, layer.height / 2))
@@ -359,7 +379,7 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
     }
     render()
     return () => cancelAnimationFrame(animation)
-  }, [canvasRef, encoder.resolution, outputResolution, logicalWidth, logicalHeight, scene, sources, statsRef, chatMessages, alerts, browserFrames])
+  }, [canvasRef, encoder.resolution, outputResolution, logicalWidth, logicalHeight, scene, sources, statsRef, chatMessages, alerts, browserFrames, gameFrames, gameStatuses])
 
   const logicalPoint = (event: ReactPointerEvent) => {
     const rect = wrapRef.current!.getBoundingClientRect()
