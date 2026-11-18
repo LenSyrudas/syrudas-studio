@@ -9,6 +9,7 @@
 // the registered device name to "Syrudas Virtual Camera".
 import { spawn, execFile } from 'node:child_process'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -52,15 +53,27 @@ function runRegsvr32(args) {
 
 // The win-dshow module self-registers as "OBS Virtual Camera"; right after an
 // elevated install we rebrand the device name to "Syrudas Virtual Camera" in
-// the same elevated session (single UAC prompt).
+// the same elevated session (single UAC prompt). A .reg import is used
+// because nested PowerShell quoting mangles inline `reg add` commands.
 const VCAM_DEVICE_NAME = 'Syrudas Virtual Camera'
-const RENAME_CMDS = [
-  `reg add "HKLM\\SOFTWARE\\Classes\\CLSID\\${VCAM_CLSID}" /ve /d "${VCAM_DEVICE_NAME}" /f`,
-  `reg add "HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\${VCAM_CLSID}" /ve /d "${VCAM_DEVICE_NAME}" /f`,
-  `reg add "HKLM\\SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}" /v FriendlyName /d "${VCAM_DEVICE_NAME}" /f`,
-  `reg add "HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}" /v FriendlyName /d "${VCAM_DEVICE_NAME}" /f`,
-]
+const RENAME_REG = [
+  'Windows Registry Editor Version 5.00',
+  '',
+  `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\${VCAM_CLSID}]`,
+  `@="${VCAM_DEVICE_NAME}"`,
+  '',
+  `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\${VCAM_CLSID}]`,
+  `@="${VCAM_DEVICE_NAME}"`,
+  '',
+  `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}]`,
+  `"FriendlyName"="${VCAM_DEVICE_NAME}"`,
+  '',
+  `[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}]`,
+  `"FriendlyName"="${VCAM_DEVICE_NAME}"`,
+  '',
+].join('\r\n')
 
+// Elevated regsvr32 + reg import via one UAC prompt.
 function runElevated(innerCommand) {
   return new Promise((resolve) => {
     const escaped = innerCommand.replace(/'/g, "''")
@@ -72,8 +85,11 @@ function runElevated(innerCommand) {
 }
 
 export async function installVirtualCamera() {
-  const inner = [`regsvr32.exe /i /s "${moduleDll}"`, '$rc = $LASTEXITCODE', ...RENAME_CMDS, 'exit $rc'].join('; ')
+  const regFile = path.join(os.tmpdir(), 'syrudas-vcam-name.reg')
+  fs.writeFileSync(regFile, RENAME_REG)
+  const inner = [`regsvr32.exe /i /s "${moduleDll}"`, '$rc = $LASTEXITCODE', `reg.exe import "${regFile}"`, 'exit $rc'].join('; ')
   const result = await runElevated(inner)
+  fs.rmSync(regFile, { force: true })
   if (!result.ok) return result
   return (await virtualCameraInstalled()) ? { ok: true } : { ok: false, error: 'Registration did not complete — was the UAC prompt declined?' }
 }
