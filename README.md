@@ -117,11 +117,12 @@ curl -N "$URL/api/v1/events?token=$TOKEN&events=stream.started,scene.changed&sta
 
 ## Production workflow
 
-- Scene creation and duplication; camera, selectable display/window, image, text, chat, countdown, shape, media, alert, and HTTPS browser layers.
+- Scene creation and duplication; camera, selectable display/window, hook-based **game capture**, image, text, chat, countdown, shape, media, alert, and HTTPS browser layers.
+- **Theme packs:** five coordinated overlay collections (Original, Midnight Neon, Crimson Arena, Daylight, Synthwave) install matched scenes in one undoable step from the Design tab.
 - Sandboxed browser sources are captured offscreen and composited into the actual encoded canvas; they are not merely preview overlays.
 - Direct selection, dragging, resizing, rotation, opacity, alignment, ordering, visibility, locking, cropping, color adjustment, blur, and chroma key — with one-click green, blue, and magenta screen presets plus a custom key color and similarity control.
 - Cut/fade switching, Studio Mode with preview/program and Take, safe-area guides, fullscreen output, and configurable global hotkeys.
-- Microphone and display-audio mixing, monitoring, per-source volume/mute, noise/echo/AGC processing, gate, compressor, EQ, and limiter controls. **Aitum-style audio splitting:** every source independently feeds the main 16:9 program bus, the vertical 9:16 bus, both, or neither — the vertical track's encoder session receives its own mix. Bus assignments persist in projects.
+- Microphone and display-audio mixing, monitoring, per-source volume/mute, noise/echo/AGC processing, gate, compressor, EQ, and limiter controls. **Per-app audio capture:** individual Windows applications (a game, Discord, a music player) can be captured as their own mixer sources independent of the desktop mix. **Aitum-style audio splitting:** every source independently feeds the main 16:9 program bus, the vertical 9:16 bus, both, or neither — the vertical track's encoder session receives its own mix. Bus assignments persist in projects.
 - **Per-platform audio mixes:** any main-track destination can override its audio in its output settings — a platform master volume plus per-source silencing (mute music on Twitch while YouTube keeps it). Destinations with distinct mixes get their own encode session (within the four-session limit); identical mixes share one. Changes apply live while streaming, and mixes persist in projects and output presets. Vertical-track destinations share the 9:16 mix.
 - Native MKV, FLV, or MP4 recording with an independent hardware encoder session and separate resolution, frame-rate, and bitrate settings. MKV is recommended for crash resilience; MP4 finalization depends on a clean stop.
 - Clean Stop requests encoder termination before waiting for a blocked frame-delivery queue. Recording completion is reported only after native finalization; write, missing-parent, encoder, and finalization failures surface as errors rather than successful files.
@@ -157,14 +158,18 @@ These profiles are compatibility targets, not proof of account eligibility or su
 
 ## Platform connections
 
-The Platform panel supports real Twitch IRC chat, chat/subscription alerts, and authenticated Helix channel-metadata updates when valid user credentials are supplied. No chat messages, followers, donations, or publication results are simulated.
+The Platform panel supports real Twitch IRC chat and YouTube live chat (Data API polling), with both feeds merged into one chat view and canvas widget. Twitch subs, cheers, and raids arrive via chat; YouTube Super Chats and memberships map to the same alert stream. **Follower alerts** use Twitch EventSub over its WebSocket transport — no public callback URL required. Twitch title & category updates use the authenticated Helix API when valid user credentials are supplied. No chat messages, followers, donations, or publication results are simulated.
 
-YouTube, Kick, Facebook, LinkedIn, X, Trovo, Rumble, Vimeo, and Mixcloud RTMP outputs are supported, but their account APIs are not configured. Enter their current ingest endpoint and session stream key explicitly. Real Twitch credentials and real platform publication remain account- and network-dependent tests.
+Kick, Facebook, LinkedIn, X, Trovo, Rumble, Vimeo, and Mixcloud RTMP outputs are supported, but their account APIs are not configured. Enter their current ingest endpoint and session stream key explicitly. Real platform credentials and real publication remain account- and network-dependent tests.
+
+## Virtual camera
+
+The **Virtual cam** top-bar button mirrors the program canvas into the OBS Virtual Camera device via a libobs helper process (unmodified OBS win-dshow binaries, GPLv2), so meeting apps — Meet, Teams, Discord, Zoom — can use the produced broadcast as a webcam. Frames travel as raw RGBA over a named pipe; the output is a fixed 720p30 feed. The device registers once with an elevated prompt and can be uninstalled from the same flow.
 
 ## Projects, migration, and extensions
 
 - Portable Syrudas project JSON includes main scenes, vertical scenes, automation rules, output presets, layers, and supported embedded images/media. Credentials are not exported.
-- OBS scene-collection JSON is converted into editable layers with an import/migration report. Capture devices must be reconnected; unsupported third-party plugins and scripts require manual recreation. OBS binary plugins are not compatible.
+- OBS scene-collection JSON is converted into editable layers with an import/migration report; game capture sources map to the native game-capture layer with their target executable. Capture devices must be reconnected; unsupported third-party plugins and scripts require manual recreation. OBS binary plugins are not compatible.
 - Declarative extension manifests can add validated text, shape, timer, and sandboxed browser widgets. Extensions cannot execute arbitrary JavaScript, access Node, read arbitrary files, or retrieve stream keys. Installing a manifest registers it; enable it per scene.
 - The authenticated localhost remote binds only to `127.0.0.1` on an ephemeral port. Its session token rotates on every start and is not persisted. Reveal or copy it from the Remote tab. See **Remote API** above for the v2 surface; stream keys are never exposed.
 
@@ -203,7 +208,7 @@ Sleep/wake, physical device removal, GPU reset, true disk-full behavior, crash r
 
 Scenes, encoder preferences, output endpoints, extensions, and recent recovery sessions are stored locally. Stream keys remain only in renderer memory, are sent directly to the isolated native process when starting, are redacted from native status messages, are cleared after a user-initiated stop, and are never written to project storage. The renderer has no Node integration, uses context isolation and a sandboxed preload, and denies new-window requests.
 
-The portable executable is not code-signed, so Windows may show Smart App Control or SmartScreen warnings. It has no automatic updater. Current limitations also include Windows-only native packaging, no virtual-camera driver, no OBS binary-plugin compatibility, and no complete OBS/Streamlabs feature-parity claim.
+The portable executable is not code-signed, so Windows may show Smart App Control or SmartScreen warnings. It has no automatic updater. Current limitations also include Windows-only native packaging, no OBS binary-plugin compatibility, and no complete OBS/Streamlabs feature-parity claim.
 
 The bundled FFmpeg build and its included libraries are subject to their license texts, including GNU GPL version 3. Review `CREDITS.md` and the bundled licenses before redistribution. Public distribution requires appropriate GPL source/offer compliance; no project license is selected by this README.
 
