@@ -33,6 +33,8 @@ npm run dev:native
 
 On first launch the **Quick setup** wizard opens automatically (reopen it any time via the ✦ button in the top bar). In four short steps it connects a camera and microphone, lets you pick YouTube, Twitch, Kick, or a custom RTMP service with plain-language guidance on where to find the stream key, applies the platform's recommended video settings automatically, and finishes with a readiness checklist — camera, microphone, destination, stream key, and encoder compatibility — so new streamers know they are actually ready before pressing Multistream. Every step is skippable; keys stay in memory only.
 
+A separate **guided tour** (🎓 button in the top bar, or the link on the wizard's welcome step) walks the interface itself: twelve spotlight steps that highlight the real top bar, scene/source panels, canvas, mixer, and output controls with a short explanation of each. Steps whose panel is currently hidden are skipped automatically; Esc exits at any point.
+
 For the browser editor:
 
 ```bash

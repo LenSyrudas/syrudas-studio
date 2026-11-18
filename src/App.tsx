@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   Activity, AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, AudioLines, Camera,
   Check, ChevronDown, CircleHelp, Clapperboard, Copy, Download, Expand, Eye, EyeOff,
-  FileVideo, FolderOpen, Gamepad2, Gauge, Globe2, Grid2X2, Image, Keyboard, Layers3, Lock, MessageSquareText, Mic,
+  FileVideo, FolderOpen, Gamepad2, Gauge, Globe2, GraduationCap, Grid2X2, Image, Keyboard, Layers3, Lock, MessageSquareText, Mic,
   MonitorUp, MousePointer2, Plus, Radio, Redo2, RefreshCw, Settings2,
   Shapes, Smartphone, Sparkles, Square, Timer, Trash2, Type, Undo2, Unlock, Video, Volume2, VolumeX, Webcam, Wifi, Workflow, X, Zap,
 } from 'lucide-react'
@@ -21,6 +21,7 @@ import { PlatformPanel } from './components/PlatformPanel'
 import { ThemePacks } from './components/ThemePacks'
 import { ProjectDialog } from './components/ProjectDialog'
 import { SetupWizard } from './components/SetupWizard'
+import { GuidedTour } from './components/GuidedTour'
 import { useProjectManager } from './hooks/useProjectManager'
 import { useProductionRecording } from './hooks/useProductionRecording'
 import { usePlatforms } from './hooks/usePlatforms'
@@ -106,6 +107,7 @@ function App() {
   const [helpOpen, setHelpOpen] = useState(false)
   // First-run quick setup: shown once until the user finishes or dismisses it.
   const [setupOpen, setSetupOpen] = useState(() => !localStorage.getItem('emit-quickstart-done'))
+  const [tourOpen, setTourOpen] = useState(false)
   const [multiOpen, setMultiOpen] = useState(false)
   const [customOpen, setCustomOpen] = useState(false)
   const [customName, setCustomName] = useState('')
@@ -572,7 +574,7 @@ function App() {
 
   return (
     <div className="emit-app">
-      <header className="topbar">
+      <header className="topbar" data-tour="topbar">
         <div className="brand-block">
           <div className="brand-mark"><Radio size={20} strokeWidth={2.4} /></div>
           <span className="wordmark">SYRUDAS</span>
@@ -583,7 +585,7 @@ function App() {
           <input value={projectName} onChange={(event) => setProjectName(event.target.value)} aria-label="Project name" />
           <span className="saved-state"><Check size={12} /> Saved locally</span>
         </div>
-        <nav className="main-nav" aria-label="Studio views">
+        <nav className="main-nav" aria-label="Studio views" data-tour="main-nav">
           <button className={view === 'studio' ? 'active' : ''} onClick={() => setView('studio')}><Grid2X2 size={15} /> Studio</button>
           <button className={view === 'recordings' ? 'active' : ''} onClick={() => setView('recordings')}><FileVideo size={15} /> Recordings <span>{studio.recordings.length}</span></button>
         </nav>
@@ -595,6 +597,7 @@ function App() {
           <IconButton label="Project, extensions, and remote control" onClick={() => setProjectOpen(true)}><FolderOpen size={18} /></IconButton>
           <button className="setup-button" title="Quick setup — guided first-run wizard" onClick={() => setSetupOpen(true)}><Sparkles size={15} /> Quick setup</button>
           <IconButton label="Help and shortcuts" onClick={() => setHelpOpen(true)}><CircleHelp size={18} /></IconButton>
+          <IconButton label="Guided tour — walk through the interface" onClick={() => setTourOpen(true)}><GraduationCap size={18} /></IconButton>
           <button className={`record-button ${studio.recording ? 'recording' : ''}`} disabled={studio.busy} onClick={studio.recording ? studio.stopRecording : studio.startRecording}>
             {studio.recording ? <Square size={13} fill="currentColor" /> : <span className="record-dot" />}
             {studio.recording ? formatTime(studio.recordingElapsed) : 'Record'}
@@ -612,7 +615,7 @@ function App() {
               <Webcam size={15} /> {virtualCamera.state === 'live' ? 'VCam on' : virtualCamera.state === 'starting' ? 'Starting…' : virtualCamera.installed === false ? 'Install vcam' : 'Virtual cam'}
             </button>
           )}
-          <button className={`multi-button ${native.nativeLive ? 'native-live' : ''}`} onClick={() => setMultiOpen(true)}><Radio size={16} /> {native.nativeLive ? 'LIVE' : native.nativeStatus.state === 'starting' ? 'Starting…' : native.nativeStatus.state === 'stopping' ? 'Stopping…' : 'Multistream'} <ChevronDown size={14} /></button>
+          <button className={`multi-button ${native.nativeLive ? 'native-live' : ''}`} data-tour="multi-button" onClick={() => setMultiOpen(true)}><Radio size={16} /> {native.nativeLive ? 'LIVE' : native.nativeStatus.state === 'starting' ? 'Starting…' : native.nativeStatus.state === 'stopping' ? 'Stopping…' : 'Multistream'} <ChevronDown size={14} /></button>
         </div>
       </header>
 
@@ -644,7 +647,7 @@ function App() {
         </main>
       ) : (
         <main className="studio-layout">
-          <aside className="left-panel">
+          <aside className="left-panel" data-tour="left-panel">
             <div className="left-tabs">
               <button className={leftTab === 'scenes' ? 'active' : ''} onClick={() => setLeftTab('scenes')}><Layers3 size={15} /> Scenes</button>
               <button className={leftTab === 'sources' ? 'active' : ''} onClick={() => setLeftTab('sources')}><AudioLines size={15} /> Sources</button>
@@ -697,7 +700,7 @@ function App() {
                       </div>
                     ))}
                   </div>
-                  <div className="quick-add">
+                  <div className="quick-add" data-tour="quick-add">
                     <button onClick={addTrackCameraLayer}><Camera size={16} /><span>Camera</span></button>
                     <button onClick={addTrackCaptureLayer}><MonitorUp size={16} /><span>Capture</span></button>
                     <button onClick={addText}><Type size={16} /><span>Text</span></button>
@@ -750,7 +753,7 @@ function App() {
           </aside>
 
           <section className="workspace">
-            <div className="workspace-toolbar">
+            <div className="workspace-toolbar" data-tour="workspace-toolbar">
               <div className="canvas-track-switch" role="tablist" aria-label="Canvas track">
                 <button className={!isVertical ? 'active' : ''} onClick={() => setCanvasTrack('main')}><MonitorUp size={14} /> 16:9</button>
                 <button className={isVertical ? 'active' : ''} onClick={() => setCanvasTrack('vertical')}><Smartphone size={14} /> 9:16 {verticalStream.verticalLive && <span className="track-live-dot" />}</button>
@@ -764,7 +767,7 @@ function App() {
               </div>
             </div>
             {isVertical ? (
-              <div className="stage">
+              <div className="stage" data-tour="stage">
                 <div className="stage-ambient" />
                 <div className="program-stage" ref={stageRef}><StudioCanvas
                   canvasRef={verticalCanvasRef} scene={vertical.activeScene} sources={studio.sources} encoder={studio.encoder}
@@ -776,7 +779,7 @@ function App() {
                 /></div>
               </div>
             ) : (
-            <div className={`stage ${studioMode ? 'studio-mode' : ''} ${transitioning ? 'is-transitioning' : ''}`}>
+            <div className={`stage ${studioMode ? 'studio-mode' : ''} ${transitioning ? 'is-transitioning' : ''}`} data-tour="stage">
               <div className="stage-ambient" />
               {studioMode && <div className="preview-stage"><div className="stage-pane-label">PREVIEW <b>{studio.activeScene.name}</b></div><StudioCanvas
                 canvasRef={previewCanvasRef} scene={studio.activeScene} sources={studio.sources} encoder={studio.encoder}
@@ -794,7 +797,7 @@ function App() {
               /></div>
             </div>
             )}
-            <div className="transition-bar">
+            <div className="transition-bar" data-tour="transition-bar">
               <div><MousePointer2 size={14} /><span>{isVertical ? 'Portrait 9:16 canvas · independent scenes and outputs' : studioMode ? 'Prepare preview, then transition to program' : 'Drag to move · corner to resize'}</span></div>
               <div className="transition-controls"><span>TRANSITION</span>
                 {(['Cut', 'Fade'] as const).map((item) => <button key={item} className={transition === item ? 'active' : ''} onClick={() => setTransition(item)}>{item === 'Cut' ? <Zap size={13} /> : <Sparkles size={13} />}{item}</button>)}
@@ -806,7 +809,7 @@ function App() {
           </section>
 
           <aside className="right-panel">
-            <div className="right-tabs">
+            <div className="right-tabs" data-tour="right-tabs">
               <button className={rightTab === 'design' ? 'active' : ''} onClick={() => setRightTab('design')}><Shapes size={15} /> Design</button>
               <button className={rightTab === 'encoder' ? 'active' : ''} onClick={() => setRightTab('encoder')}><Gauge size={15} /> Encoder</button>
               <button className={rightTab === 'recording' ? 'active' : ''} onClick={() => setRightTab('recording')}><Video size={15} /> Record</button>
@@ -1026,7 +1029,8 @@ function App() {
       <input ref={mediaFileRef} className="hidden-input" type="file" accept="video/*,audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void studio.addMedia(file); event.target.value = '' }} />
       <Toaster theme="dark" position="bottom-center" toastOptions={{ style: { background: '#181d1b', border: '1px solid #343c36', color: '#f1f4ef' } }} />
 
-      <SetupWizard open={setupOpen} onOpenChange={setSetupOpen} studio={studio} streamKeys={streamKeys} setStreamKeys={setStreamKeys} applyEncodingProfile={applyEncodingProfile} />
+      <SetupWizard open={setupOpen} onOpenChange={setSetupOpen} studio={studio} streamKeys={streamKeys} setStreamKeys={setStreamKeys} applyEncodingProfile={applyEncodingProfile} onStartTour={() => { setSetupOpen(false); setTourOpen(true) }} />
+      {tourOpen && <GuidedTour onClose={() => { setTourOpen(false); localStorage.setItem('emit-tour-done', '1') }} />}
 
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent className="emit-dialog"><DialogHeader><DialogTitle><Keyboard size={20} /> Move faster in Syrudas</DialogTitle><DialogDescription>A few shortcuts for a smoother studio workflow.</DialogDescription></DialogHeader><div className="shortcut-list"><div><span>Undo last edit</span><kbd>Ctrl</kbd><kbd>Z</kbd></div><div><span>Redo last edit</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Z</kbd></div><div><span>Delete selected layer</span><kbd>Delete</kbd></div><div><span>Clear selection</span><kbd>Esc</kbd></div><div><span>Open this guide</span><kbd>?</kbd></div></div><div className="dialog-note"><MousePointer2 size={16} /><p>Drag any layer on the canvas. Use its bottom-right handle to resize, or enter exact values in Design.</p></div><DialogFooter><button className="secondary-action" onClick={() => { setHelpOpen(false); setHotkeysOpen(true) }}><Keyboard size={14} /> Customize global hotkeys</button><button className="primary-action" onClick={() => setHelpOpen(false)}>Back to the studio</button></DialogFooter></DialogContent>

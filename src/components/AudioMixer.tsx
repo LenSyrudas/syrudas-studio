@@ -17,7 +17,7 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
   const audioSources = sources.filter((source) => source.stream?.getAudioTracks().length)
 
   return (
-    <section className="mixer production-mixer">
+    <section className="mixer production-mixer" data-tour="mixer">
       <div className="mixer-heading"><div><AudioLines size={16} /><span>AUDIO MIXER</span><small>{audioSources.length} channels</small></div><button onClick={onAdd}><Plus size={13} /> Add input</button></div>
       <div className="mixer-channels">
         {audioSources.map((source) => {

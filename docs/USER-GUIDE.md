@@ -13,6 +13,7 @@ A complete walkthrough of every feature in the Syrudas studio. Syrudas is a Wind
    - **Destination** — YouTube, Twitch, Kick, or a custom RTMP service, with plain-language help on where to find the stream key.
    - **Readiness checklist** — confirms camera, mic, destination, stream key, and GPU encoder before you go live.
 3. Every step is skippable. Stream keys are held in memory only — never saved to disk.
+4. New to the layout? The wizard's welcome step links to the **guided tour** — a 60-second spotlight walkthrough that points at the real controls (scenes, layers, canvas, mixer, outputs) and explains each. Reopen it any time with the 🎓 button in the top bar; Esc leaves the tour at any point.
 
 **Hardware requirement:** native encoding needs an NVIDIA (NVENC), AMD (AMF), or Intel (Quick Sync) GPU with working drivers. The app probes all three and picks the best automatically.
 
@@ -22,7 +23,7 @@ A complete walkthrough of every feature in the Syrudas studio. Syrudas is a Wind
 
 | Area | What it does |
 |---|---|
-| Top bar | Project menu, Studio/Recordings tabs, Quick setup, Record, Virtual cam, Multistream (Go live) |
+| Top bar | Project menu, Studio/Recordings tabs, Quick setup, Help, Guided tour, Record, Virtual cam, Multistream (Go live) |
 | Left — Scenes | Your scene collection; double-click to rename, hover for reorder/duplicate/delete |
 | Left — Sources | Connected devices and media; double-click to rename, one-click add to scene |
 | Left — Layers | Layers in the active scene, in stacking order |

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BadgeCheck, Camera, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, Mic, Radio, RefreshCw, Sparkles } from 'lucide-react'
+import { BadgeCheck, Camera, ChevronLeft, ChevronRight, CircleAlert, ExternalLink, GraduationCap, Mic, Radio, RefreshCw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   applyWizardDestination, buildReadiness, getPlatformGuide, platformGuides,
@@ -19,6 +19,7 @@ interface SetupWizardProps {
   streamKeys: Record<string, string>
   setStreamKeys: React.Dispatch<React.SetStateAction<Record<string, string>>>
   applyEncodingProfile: (settings: EncoderSettings) => void
+  onStartTour?: () => void
 }
 
 /**
@@ -27,7 +28,7 @@ interface SetupWizardProps {
  * streamers struggle with in OBS-style apps. Everything can be skipped; the
  * full control surface stays one click away.
  */
-export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamKeys, applyEncodingProfile }: SetupWizardProps) {
+export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamKeys, applyEncodingProfile, onStartTour }: SetupWizardProps) {
   const [step, setStep] = useState(0)
   const [cameraId, setCameraId] = useState('')
   const [micId, setMicId] = useState('')
@@ -103,6 +104,9 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           <li><BadgeCheck size={14} /> Your stream key stays in memory only — never saved to disk</li>
           <li><BadgeCheck size={14} /> Every step is skippable and reversible later</li>
         </ul>
+        {onStartTour && <button className="secondary-action wizard-wide wizard-tour-link" onClick={onStartTour}>
+          <GraduationCap size={15} /> New here? Take the 60-second guided tour of the interface instead
+        </button>}
       </div>}
 
       {step === 1 && <div className="wizard-step">
