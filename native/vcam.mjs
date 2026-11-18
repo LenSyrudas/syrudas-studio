@@ -3,9 +3,10 @@
 // binaries in native/gamecap/runtime), connects to its frame pipe, and pushes
 // program-canvas frames (NV12 or RGB family) received from the renderer.
 //
-// The OBS Virtual Camera device must be registered on the system (CLSID
+// The Syrudas Virtual Camera device must be registered on the system (CLSID
 // {A3FCE0F5-3493-419F-958A-ABA1250EC20B}); install/uninstall run regsvr32
-// elevated on the bundled obs-virtualcam-module64.dll.
+// elevated on the bundled obs-virtualcam-module64.dll, and install rebrands
+// the registered device name to "Syrudas Virtual Camera".
 import { spawn, execFile } from 'node:child_process'
 import net from 'node:net'
 import path from 'node:path'
@@ -49,8 +50,30 @@ function runRegsvr32(args) {
   })
 }
 
+// The win-dshow module self-registers as "OBS Virtual Camera"; right after an
+// elevated install we rebrand the device name to "Syrudas Virtual Camera" in
+// the same elevated session (single UAC prompt).
+const VCAM_DEVICE_NAME = 'Syrudas Virtual Camera'
+const RENAME_CMDS = [
+  `reg add "HKLM\\SOFTWARE\\Classes\\CLSID\\${VCAM_CLSID}" /ve /d "${VCAM_DEVICE_NAME}" /f`,
+  `reg add "HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\${VCAM_CLSID}" /ve /d "${VCAM_DEVICE_NAME}" /f`,
+  `reg add "HKLM\\SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}" /v FriendlyName /d "${VCAM_DEVICE_NAME}" /f`,
+  `reg add "HKLM\\SOFTWARE\\Classes\\WOW6432Node\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance\\${VCAM_CLSID}" /v FriendlyName /d "${VCAM_DEVICE_NAME}" /f`,
+]
+
+function runElevated(innerCommand) {
+  return new Promise((resolve) => {
+    const escaped = innerCommand.replace(/'/g, "''")
+    const script = `$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile','-Command','${escaped}'; exit $p.ExitCode`
+    execFile('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true }, (error, stdout, stderr) => {
+      resolve({ ok: !error, error: error ? String(stderr || error.message).slice(0, 200) : undefined })
+    })
+  })
+}
+
 export async function installVirtualCamera() {
-  const result = await runRegsvr32(['/i', '/s', moduleDll])
+  const inner = [`regsvr32.exe /i /s "${moduleDll}"`, '$rc = $LASTEXITCODE', ...RENAME_CMDS, 'exit $rc'].join('; ')
+  const result = await runElevated(inner)
   if (!result.ok) return result
   return (await virtualCameraInstalled()) ? { ok: true } : { ok: false, error: 'Registration did not complete — was the UAC prompt declined?' }
 }

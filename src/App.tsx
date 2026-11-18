@@ -602,7 +602,7 @@ function App() {
           {window.syrudasNative?.virtualCameraAvailable && (
             <button
               className={`vcam-button ${virtualCamera.state === 'live' ? 'vcam-live' : ''}`}
-              title={virtualCamera.installed === false ? 'Install the virtual camera device (one-time, needs admin)' : 'Send the program output to apps as a webcam (OBS Virtual Camera)'}
+              title={virtualCamera.installed === false ? 'Install the virtual camera device (one-time, needs admin)' : 'Send the program output to apps as a webcam (Syrudas Virtual Camera)'}
               onClick={async () => {
                 if (virtualCamera.state === 'live' || virtualCamera.state === 'starting') { await virtualCamera.stop(); return }
                 if (virtualCamera.installed === false) { await virtualCamera.install(); return }

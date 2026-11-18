@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 export type VirtualCameraState = 'off' | 'starting' | 'live' | 'error'
 
 /**
- * Pumps the program canvas into the OBS Virtual Camera device via the
+ * Pumps the program canvas into the Syrudas Virtual Camera device via the
  * syrudas-vcam helper. Frames go canvas.captureStream → VideoFrame → raw RGBA
  * (no conversion — copyTo() to NV12 is unsupported in Chromium) → IPC →
  * named pipe → libobs virtualcam_output.

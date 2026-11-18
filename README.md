@@ -164,7 +164,7 @@ Kick, Facebook, LinkedIn, X, Trovo, Rumble, Vimeo, and Mixcloud RTMP outputs are
 
 ## Virtual camera
 
-The **Virtual cam** top-bar button mirrors the program canvas into the OBS Virtual Camera device via a libobs helper process (unmodified OBS win-dshow binaries, GPLv2), so meeting apps — Meet, Teams, Discord, Zoom — can use the produced broadcast as a webcam. Frames travel as raw RGBA over a named pipe; the output is a fixed 720p30 feed. The device registers once with an elevated prompt and can be uninstalled from the same flow.
+The **Virtual cam** top-bar button mirrors the program canvas into the Syrudas Virtual Camera device via a libobs helper process (built on unmodified OBS win-dshow binaries, GPLv2; the device self-registers as "OBS Virtual Camera" and is rebranded to "Syrudas Virtual Camera" during install), so meeting apps — Meet, Teams, Discord, Zoom — can use the produced broadcast as a webcam. Frames travel as raw RGBA over a named pipe; the output is a fixed 720p30 feed. The device registers once with an elevated prompt and can be uninstalled from the same flow.
 
 ## Projects, migration, and extensions
 

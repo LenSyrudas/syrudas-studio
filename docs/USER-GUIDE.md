@@ -110,7 +110,7 @@ The **Record** tab / top-bar **Record** button runs an independent hardware enco
 
 ## 7. Virtual camera
 
-Press **Virtual cam** in the top bar to mirror the program canvas into the **OBS Virtual Camera** device — then pick "OBS Virtual Camera" as your camera in Meet, Teams, Discord, or Zoom.
+Press **Virtual cam** in the top bar to mirror the program canvas into the **Syrudas Virtual Camera** device — then pick "Syrudas Virtual Camera" as your camera in Meet, Teams, Discord, or Zoom.
 
 - First use offers a one-time device install (Windows UAC prompt).
 - Output is a fixed 1280×720 @ 30 fps feed — universally accepted by meeting apps.
@@ -205,7 +205,7 @@ The token rotates every start and is never persisted.
 |---|---|
 | "No supported encoder" | Update GPU drivers; check NVIDIA/AMD/Intel GPU is enabled |
 | Platform won't appear in preflight | It needs a stream key (and some need their ingest URL pasted) |
-| Virtual cam black in meeting app | Make sure **Virtual cam** shows "VCam on"; reselect "OBS Virtual Camera" in the app |
+| Virtual cam black in meeting app | Make sure **Virtual cam** shows "VCam on"; reselect "Syrudas Virtual Camera" in the app |
 | YouTube chat won't connect | Token expired — generate a fresh OAuth token with `youtube.readonly` |
 | Follower alerts error 401/403 | Token needs `moderator:read:followers` and must belong to the broadcaster account |
 | Game capture shows nothing | Run the game first; for exclusive-fullscreen games use "any fullscreen" mode |

@@ -2,7 +2,8 @@
  * syrudas-vcam — virtual camera output helper.
  *
  * Embeds libobs (GPLv2, shipped as separate unmodified OBS binaries in
- * runtime/) to run the win-dshow "virtualcam_output" (OBS Virtual Camera).
+ * runtime/) to run the win-dshow "virtualcam_output" (Syrudas Virtual Camera,
+ * registered by the OBS win-dshow module and rebranded at install time).
  * The Syrudas host pushes the program canvas as NV12 or RGB-family frames
  * over a named pipe; this helper feeds them into a registered async source
  * wired to the virtual camera output.
@@ -17,7 +18,7 @@
  * Protocol on stdout: newline-delimited JSON status messages.
  * Control on stdin: the line "stop" (or stdin EOF) shuts the output down.
  *
- * The OBS Virtual Camera device must be registered on the system first
+ * The Syrudas Virtual Camera device must be registered on the system first
  * (the app offers a one-time elevated install via regsvr32).
  */
 
@@ -197,7 +198,7 @@ public:
         }
         obs_output_set_media(output_, obs_get_video(), obs_get_audio());
         if (!obs_output_start(output_)) {
-            logJson("error", ",\"message\":\"virtual camera failed to start — is the OBS Virtual Camera device installed?\"");
+            logJson("error", ",\"message\":\"virtual camera failed to start — is the Syrudas Virtual Camera device installed?\"");
             return shutdown(1);
         }
         logJson("started", ",\"width\":" + std::to_string(opt_.width) + ",\"height\":" + std::to_string(opt_.height));

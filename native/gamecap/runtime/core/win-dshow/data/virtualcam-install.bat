@@ -47,6 +47,11 @@ goto checkAdmin
 	)
 
 :endSuccess
+	rem Brand the device as "Syrudas Virtual Camera" (the DLLs self-register as "OBS Virtual Camera").
+	reg add "HKLM\SOFTWARE\Classes\CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}" /ve /d "Syrudas Virtual Camera" /f >nul
+	reg add "HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}" /ve /d "Syrudas Virtual Camera" /f >nul
+	reg add "HKLM\SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}" /v FriendlyName /d "Syrudas Virtual Camera" /f >nul
+	reg add "HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\{A3FCE0F5-3493-419F-958A-ABA1250EC20B}" /v FriendlyName /d "Syrudas Virtual Camera" /f >nul
 	echo Virtual Cam installed!
 	echo.
 
