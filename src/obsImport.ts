@@ -19,7 +19,7 @@ export function importObsProject(raw: unknown, assets: Record<string, ObsAsset>)
     text_ft2_source: 'text', text_gdiplus: 'text', text_gdiplus_v2: 'text', text_gdiplus_v3: 'text',
     image_source: 'image', browser_source: 'browser', ffmpeg_source: 'media', vlc_source: 'media',
     dshow_input: 'camera', monitor_capture: 'screen', display_capture: 'screen',
-    window_capture: 'screen', game_capture: 'screen', xcomposite_input: 'screen',
+    window_capture: 'screen', game_capture: 'game', xcomposite_input: 'screen',
   }
   for (const source of sources.values()) {
     if (['scene', 'group'].includes(source.id ?? '')) continue
@@ -52,10 +52,19 @@ export function importObsProject(raw: unknown, assets: Record<string, ObsAsset>)
       if (type === 'camera' || type === 'screen') report.push(`${source.name}: transform preserved; select the matching device or capture in Syrudas before going live.`)
       if (source.id === 'vlc_source') report.push(`${source.name}: VLC playlists require a single media file in Syrudas.`)
       const font = settings.font && typeof settings.font === 'object' ? settings.font as Record<string, unknown> : {}
+      // OBS game_capture keeps the target in settings.window ("title:class:exe")
+      // and a capture mode; map it onto the native game-capture layer.
+      const windowRef = typeof settings.window === 'string' ? settings.window : ''
+      const gameExe = source.id === 'game_capture' ? (windowRef.split(':').pop() ?? '').trim() : ''
+      const gameTitle = source.id === 'game_capture' ? (windowRef.split(':')[0] ?? '').trim() : ''
+      if (source.id === 'game_capture') report.push(`${source.name}: mapped to Syrudas game capture${gameExe ? ` (${gameExe})` : ''}; it hooks the process the next time the game runs.`)
       return {
         id: cleanId(item.id ?? `${sceneIndex}-${index}`), name: String(source.name || item.name || `Layer ${index + 1}`).slice(0, 120), type,
         x, y, width, height, rotation: finite(item.rot), opacity: 1, visible: item.visible !== false, locked: false,
-        sourceId: ['camera', 'screen', 'media'].includes(type) ? sourceId : undefined, src: type === 'browser' ? String(settings.url ?? '').slice(0, 2048) : asset?.data,
+        sourceId: ['camera', 'screen', 'media'].includes(type) ? sourceId : undefined,
+        gameTitle: source.id === 'game_capture' && gameTitle ? gameTitle : undefined,
+        gameExe: gameExe || undefined,
+        gameAnyFullscreen: source.id === 'game_capture' && settings.mode === 'any_fullscreen' ? true : undefined, src: type === 'browser' ? String(settings.url ?? '').slice(0, 2048) : asset?.data,
         text: type === 'text' ? String(settings.text ?? source.name ?? '').slice(0, 4000) : undefined,
         fontSize: type === 'text' ? finite(font.size, 72) : 72, textColor: obsColor(settings.color), backgroundColor: '#111820', align: 'left',
         cropLeft: Math.min(45, finite(item.crop?.left) / Math.max(1, baseWidth) * 100), cropRight: Math.min(45, finite(item.crop?.right) / Math.max(1, baseWidth) * 100),

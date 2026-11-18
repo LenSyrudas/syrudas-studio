@@ -98,3 +98,22 @@ test('per-platform audio overrides round-trip with validation', () => {
   const legacy = validateProject({ ...project, destinations: [{ id: 'twitch', serverUrl: 'rtmp://live.twitch.tv/app' }] })
   assert.equal(legacy.destinations[0].audioOverride, undefined)
 })
+test('OBS game_capture maps to the native game layer with exe targeting', () => {
+  const result = importObsProject({ sources: [
+    { name: 'Play', id: 'scene', settings: { items: [{ id: 1, name: 'Game', pos: { x: 0, y: 0 } }] } },
+    { name: 'Game', id: 'game_capture', settings: { window: 'My Game:GLFW30:game.exe', mode: 'window', cx: 1920, cy: 1080 } },
+  ] }, {})
+  const layer = result.project.scenes[0].layers[0]
+  assert.equal(layer.type, 'game')
+  assert.equal(layer.gameTitle, 'My Game')
+  assert.equal(layer.gameExe, 'game.exe')
+  assert.equal(layer.sourceId, undefined)
+  assert.ok(result.report.some((line) => /game capture/.test(line)))
+})
+test('OBS any_fullscreen game capture follows whichever game is in front', () => {
+  const result = importObsProject({ sources: [
+    { name: 'Play', id: 'scene', settings: { items: [{ id: 1, name: 'Any' }] } },
+    { name: 'Any', id: 'game_capture', settings: { mode: 'any_fullscreen' } },
+  ] }, {})
+  assert.equal(result.project.scenes[0].layers[0].gameAnyFullscreen, true)
+})

@@ -1,7 +1,7 @@
 {
   "name": "syrudas",
   "private": true,
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
   "type": "module",
   "main": "native/main.mjs",
