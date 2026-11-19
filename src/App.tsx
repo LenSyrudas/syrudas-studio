@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { Toaster, toast } from 'sonner'
 import { StudioCanvas } from './components/StudioCanvas'
+import { BrandMark } from './components/BrandMark'
 import { StreamPreflight } from './components/StreamPreflight'
 import { PlatformProfilePanel } from './components/PlatformProfilePanel'
 import { RecoveryHistoryPanel } from './components/RecoveryHistoryPanel'
@@ -576,7 +577,7 @@ function App() {
     <div className="emit-app">
       <header className="topbar" data-tour="topbar">
         <div className="brand-block">
-          <div className="brand-mark"><Radio size={20} strokeWidth={2.4} /></div>
+          <div className="brand-mark"><BrandMark /></div>
           <span className="wordmark">SYRUDAS</span>
           <span className="edition">STUDIO</span>
         </div>
