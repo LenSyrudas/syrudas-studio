@@ -20,6 +20,7 @@
 
 #include <Windows.h>
 #include <Psapi.h>
+#include <Shlwapi.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -110,23 +111,35 @@ struct WindowMatch {
 // FindWindowW reads window-manager state directly and never sends window
 // messages, so it cannot block on a hung or dying process — unlike
 // EnumWindows + GetWindowTextW, which stalled hard during testing.
-bool findWindowByTitle(const Options& opt, WindowMatch& out) {
-    int wideLen = MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, nullptr, 0);
-    if (wideLen <= 1) return false;
-    std::wstring wideTitle(size_t(wideLen - 1), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, wideTitle.data(), wideLen);
+// The substring fallback below therefore reads titles with
+// InternalGetWindowText (user32 export, reads the window's title in-place
+// without sending WM_GETTEXT), keeping the whole search message-free.
+typedef int(WINAPI* InternalGetWindowTextFn)(HWND, LPWSTR, int);
 
-    // Exact match first, then fall back to EnumWindows substring search only
-    // when the exact title isn't present (still message-free via IsWindowVisible).
-    HWND hwnd = FindWindowW(nullptr, wideTitle.c_str());
-    if (!hwnd) return false;
+InternalGetWindowTextFn internalGetWindowText() {
+    static auto fn = reinterpret_cast<InternalGetWindowTextFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "InternalGetWindowText")));
+    return fn;
+}
 
+// Fills `out` from a matched window. When `titleOverride` is null the
+// window's real title is read (message-free); otherwise the override is
+// used (exact-match fast path, where we already know the title).
+bool fillWindowMatch(HWND hwnd, const Options& opt, const wchar_t* titleOverride, WindowMatch& out) {
     wchar_t className[256] = {};
     GetClassNameW(hwnd, className, 256);
     wchar_t title[512] = {};
+    if (titleOverride) {
+        wcscpy_s(title, titleOverride);
+    } else if (auto fn = internalGetWindowText()) {
+        fn(hwnd, title, 512);
+    } else {
+        GetWindowTextW(hwnd, title, 512); // no InternalGetWindowText: last resort
+    }
+    if (!title[0]) return false;
+
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
-    wcscpy_s(title, wideTitle.c_str());
 
     std::wstring exeBase;
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -148,6 +161,45 @@ bool findWindowByTitle(const Options& opt, WindowMatch& out) {
     out.obsWindowString = encodeObsField(title) + ":" + encodeObsField(className) + ":" + encodeObsField(exeBase);
     out.title = encodeObsField(title);
     out.exe = encodeObsField(exeBase);
+    return true;
+}
+
+struct SubstringSearch {
+    const Options* opt;
+    std::wstring needle;
+    WindowMatch match;
+    bool found = false;
+};
+
+BOOL CALLBACK substringEnumProc(HWND hwnd, LPARAM lp) {
+    auto* search = reinterpret_cast<SubstringSearch*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    auto fn = internalGetWindowText();
+    wchar_t title[512] = {};
+    if (fn) fn(hwnd, title, 512);
+    else GetWindowTextW(hwnd, title, 512);
+    if (!title[0] || !StrStrIW(title, search->needle.c_str())) return TRUE;
+    if (!fillWindowMatch(hwnd, *search->opt, nullptr, search->match)) return TRUE;
+    search->found = true;
+    return FALSE;
+}
+
+bool findWindowByTitle(const Options& opt, WindowMatch& out) {
+    int wideLen = MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, nullptr, 0);
+    if (wideLen <= 1) return false;
+    std::wstring wideTitle(size_t(wideLen - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, wideTitle.data(), wideLen);
+
+    // Exact match first, then fall back to a case-insensitive substring
+    // search — games change their window title when going fullscreen
+    // (resolution/API suffixes), and users legitimately type partial titles.
+    if (HWND hwnd = FindWindowW(nullptr, wideTitle.c_str()))
+        return fillWindowMatch(hwnd, opt, wideTitle.c_str(), out);
+
+    SubstringSearch search{&opt, wideTitle};
+    EnumWindows(substringEnumProc, reinterpret_cast<LPARAM>(&search));
+    if (!search.found) return false;
+    out = std::move(search.match);
     return true;
 }
 

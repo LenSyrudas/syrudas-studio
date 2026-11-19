@@ -15,6 +15,6 @@ lib.exe /nologo /def:native\gamecap\bin\obs.def /out:native\gamecap\bin\obs.lib 
 echo RC_lib=%errorlevel%
 if errorlevel 1 exit /b 1
 echo STEP_cl
-cl.exe /nologo /EHsc /std:c++20 /O2 /DNDEBUG /W3 /I .tools/obs-src/libobs /I .tools/obs-src/libobs/util/windows /I native/gamecap/src/shim native/gamecap/src/main.cpp /Fo:native/gamecap/bin/ /Fe:native/gamecap/runtime/bin/64bit/syrudas-gamecap.exe /link native/gamecap/bin/obs.lib user32.lib psapi.lib
+cl.exe /nologo /EHsc /std:c++20 /O2 /DNDEBUG /W3 /I .tools/obs-src/libobs /I .tools/obs-src/libobs/util/windows /I native/gamecap/src/shim native/gamecap/src/main.cpp /Fo:native/gamecap/bin/ /Fe:native/gamecap/runtime/bin/64bit/syrudas-gamecap.exe /link native/gamecap/bin/obs.lib user32.lib psapi.lib shlwapi.lib
 echo RC_cl=%errorlevel%
 exit /b %errorlevel%

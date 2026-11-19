@@ -63,7 +63,17 @@ export class GameCaptureManager {
       stdoutBuf = lines.pop()
       for (const line of lines) this.handleStatusLine(session, line.trim())
     })
-    child.stderr.resume() // libobs diagnostics — drain so the pipe never fills
+    // libobs/win-capture diagnostics go to stderr. Drain so the pipe never
+    // fills, and classify the two failure signatures that otherwise surface
+    // as a misleading "did not accept the hook" timeout: a game running as
+    // administrator (injection denied) and blocklisted/anti-cheat titles.
+    let stderrBuf = ''
+    child.stderr.on('data', (chunk) => {
+      stderrBuf += chunk
+      const lines = stderrBuf.split('\n')
+      stderrBuf = lines.pop()
+      for (const line of lines) this.handleDiagnosticLine(session, line)
+    })
     child.on('exit', (code) => {
       clearTimeout(session.hookTimer)
       this.captures.delete(id)
@@ -114,6 +124,19 @@ export class GameCaptureManager {
     })
   }
 
+  handleDiagnosticLine(session, line) {
+    if (session.hooked || session.diagError) return
+    let message = null
+    if (line.includes('could not open process'))
+      message = 'The game is running as administrator — restart this app as administrator so the capture hook can attach'
+    else if (line.includes('due to being blacklisted'))
+      message = 'This game blocks capture hooks (anti-cheat) — use display capture for it instead'
+    if (!message) return
+    session.diagError = true
+    this.emitStatus(session.id, { state: 'error', message })
+    this.stop(session.id)
+  }
+
   handleStatusLine(session, line) {
     if (!line.startsWith('{')) return
     let message
@@ -121,7 +144,7 @@ export class GameCaptureManager {
     if (message.type === 'source' && !session.hooked && !session.hookTimer) {
       session.hookTimer = setTimeout(() => {
         if (!session.hooked && this.captures.has(session.id)) {
-          this.emitStatus(session.id, { state: 'error', message: 'The game did not accept the capture hook in time — try borderless windowed mode' })
+          this.emitStatus(session.id, { state: 'error', message: 'The game did not accept the capture hook in time — if it runs as administrator, this app must too; anti-cheat games need display capture' })
           this.stop(session.id)
         }
       }, HOOK_TIMEOUT_MS)

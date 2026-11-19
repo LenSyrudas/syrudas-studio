@@ -1,14 +1,20 @@
 /* Minimal D3D11 test target for syrudas-gamecap: a window presenting a
  * smoothly animated color wash via a swapchain, in-process (single process,
- * window-owning thread renders), which is what game capture hooks. */
+ * window-owning thread renders), which is what game capture hooks.
+ *
+ * Flags:
+ *   --exclusive  switch the swapchain to exclusive fullscreen (SetFullscreenState)
+ *   --borderless cover the primary monitor with a WS_POPUP windowed swapchain */
 #include <Windows.h>
 #include <d3d11.h>
 #include <cmath>
+#include <cstring>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
 
 static ID3D11Device* g_device = nullptr;
 static ID3D11DeviceContext* g_ctx = nullptr;
@@ -22,20 +28,37 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
+    bool exclusive = false, borderless = false;
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        for (int i = 1; i < argc; i++) {
+            if (wcscmp(argv[i], L"--exclusive") == 0) exclusive = true;
+            else if (wcscmp(argv[i], L"--borderless") == 0) borderless = true;
+        }
+        LocalFree(argv);
+    }
+    SetProcessDPIAware();
+
+    const int screenW = GetSystemMetrics(SM_CXSCREEN);
+    const int screenH = GetSystemMetrics(SM_CYSCREEN);
+    const int w = (exclusive || borderless) ? screenW : 960;
+    const int h = (exclusive || borderless) ? screenH : 540;
+
     WNDCLASSW wc = {};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = inst;
     wc.lpszClassName = L"SyrudasGameCapTestApp";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&wc);
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"GameCap Test Pattern", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                                200, 120, 960, 540, nullptr, nullptr, inst, nullptr);
+    const DWORD style = borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"GameCap Test Pattern", style,
+                                borderless ? 0 : 200, borderless ? 0 : 120, w, h, nullptr, nullptr, inst, nullptr);
     ShowWindow(hwnd, show);
 
     DXGI_SWAP_CHAIN_DESC sd = {};
     sd.BufferCount = 2;
-    sd.BufferDesc.Width = 960;
-    sd.BufferDesc.Height = 540;
+    sd.BufferDesc.Width = UINT(w);
+    sd.BufferDesc.Height = UINT(h);
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.OutputWindow = hwnd;
@@ -51,6 +74,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     g_swap->GetBuffer(0, IID_PPV_ARGS(&back));
     g_device->CreateRenderTargetView(back, nullptr, &g_rtv);
     back->Release();
+
+    // Flip to exclusive fullscreen after the swapchain exists — the same
+    // order real games do it in (windowed boot, then display-mode switch).
+    if (exclusive) g_swap->SetFullscreenState(TRUE, nullptr);
 
     MSG msg = {};
     float t = 0.f;
