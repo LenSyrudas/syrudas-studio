@@ -94,6 +94,8 @@ export interface MediaSource {
   mixMain?: boolean
   /** Feed the vertical 9:16 program mix (default true) — Aitum-style audio splitting. */
   mixVertical?: boolean
+  /** Feed the Twitch VOD / clean recording track (default true). Turn off for music Twitch should mute on VODs. */
+  mixVod?: boolean
   filters: AudioFilterSettings
 }
 
@@ -122,6 +124,16 @@ export interface EncoderSettings {
   rateControl: 'CBR' | 'VBR'
   videoEncoder: 'auto' | 'nvenc' | 'amf' | 'qsv'
   qualityPreset: 'quality' | 'balanced' | 'low-latency'
+  /** NVENC encode preset; undefined follows the quality preset (p7/p5/p3). */
+  nvencPreset?: 'p1' | 'p2' | 'p3' | 'p4' | 'p5' | 'p6' | 'p7'
+  /** NVENC tuning: high quality, low latency, or ultra low latency. */
+  tuning?: 'hq' | 'll' | 'ull'
+  /** NVENC multipass rate control (two-pass = better quality per bit). */
+  multipass?: 'disabled' | 'qres' | 'fullres'
+  /** B-frames (0–4); NVENC/QSV/AMF. Default 2 for streaming. */
+  bFrames?: number
+  /** H.264 profile for the stream encode. Default high. */
+  profile?: 'baseline' | 'main' | 'high'
 }
 
 /** Per-destination encoder overrides. Omitted fields inherit the master encoder. */

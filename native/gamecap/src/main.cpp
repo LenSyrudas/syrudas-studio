@@ -63,6 +63,26 @@ void logJson(const char* type, const std::string& extra = {}) {
     std::fflush(stdout);
 }
 
+// Register the OBS Vulkan implicit layers under HKCU so Vulkan games can be
+// hooked without administrator rights. OBS's own win-capture registration
+// targets HKLM and silently fails when unelevated; the Vulkan loader also
+// honors the per-user key. 32-bit games read the WOW6432Node branch.
+void registerVulkanLayer(const char* subkey, const std::string& jsonPath) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExA(HKEY_CURRENT_USER, subkey, 0, nullptr, 0, KEY_SET_VALUE,
+                        nullptr, &key, nullptr) != ERROR_SUCCESS) return;
+    const DWORD enabled = 0; // 0 = layer enabled
+    RegSetValueExA(key, jsonPath.c_str(), 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&enabled), sizeof(enabled));
+    RegCloseKey(key);
+}
+
+void registerVulkanLayers(const std::string& runtimeDir) {
+    const std::string data = runtimeDir + "/core/win-capture/data";
+    registerVulkanLayer("SOFTWARE\\Khronos\\Vulkan\\ImplicitLayers", data + "/obs-vulkan64.json");
+    registerVulkanLayer("SOFTWARE\\WOW6432Node\\Khronos\\Vulkan\\ImplicitLayers", data + "/obs-vulkan32.json");
+}
+
 // Route libobs logging to stderr so a slow stdout consumer can never
 // back-pressure libobs's internal threads (offsets loader, hook handshake).
 void obsLogToStderr(int level, const char* msg, va_list args, void*) {
@@ -178,25 +198,39 @@ BOOL CALLBACK substringEnumProc(HWND hwnd, LPARAM lp) {
     wchar_t title[512] = {};
     if (fn) fn(hwnd, title, 512);
     else GetWindowTextW(hwnd, title, 512);
-    if (!title[0] || !StrStrIW(title, search->needle.c_str())) return TRUE;
+    // An empty needle means exe-only targeting: any visible, titled window is
+    // a candidate; the exe filter in fillWindowMatch does the real matching.
+    if (!title[0]) return TRUE;
+    if (!search->needle.empty() && !StrStrIW(title, search->needle.c_str())) return TRUE;
     if (!fillWindowMatch(hwnd, *search->opt, nullptr, search->match)) return TRUE;
     search->found = true;
     return FALSE;
 }
 
 bool findWindowByTitle(const Options& opt, WindowMatch& out) {
-    int wideLen = MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, nullptr, 0);
-    if (wideLen <= 1) return false;
-    std::wstring wideTitle(size_t(wideLen - 1), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, wideTitle.data(), wideLen);
+    // Exe-only targeting: skip title matching entirely — the OBS source is
+    // created with WINDOW_PRIORITY_EXE, so the exe component does the matching.
+    if (!opt.title.empty()) {
+        int wideLen = MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, nullptr, 0);
+        if (wideLen > 1) {
+            std::wstring wideTitle(size_t(wideLen - 1), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, wideTitle.data(), wideLen);
 
-    // Exact match first, then fall back to a case-insensitive substring
-    // search — games change their window title when going fullscreen
-    // (resolution/API suffixes), and users legitimately type partial titles.
-    if (HWND hwnd = FindWindowW(nullptr, wideTitle.c_str()))
-        return fillWindowMatch(hwnd, opt, wideTitle.c_str(), out);
+            // Exact match first, then fall back to a case-insensitive substring
+            // search — games change their window title when going fullscreen
+            // (resolution/API suffixes), and users legitimately type partial titles.
+            if (HWND hwnd = FindWindowW(nullptr, wideTitle.c_str()))
+                return fillWindowMatch(hwnd, opt, wideTitle.c_str(), out);
 
-    SubstringSearch search{&opt, wideTitle};
+            SubstringSearch search{&opt, wideTitle};
+            EnumWindows(substringEnumProc, reinterpret_cast<LPARAM>(&search));
+            if (!search.found) return false;
+            out = std::move(search.match);
+            return true;
+        }
+    }
+
+    SubstringSearch search{&opt, L""};
     EnumWindows(substringEnumProc, reinterpret_cast<LPARAM>(&search));
     if (!search.found) return false;
     out = std::move(search.match);
@@ -295,6 +329,7 @@ public:
     explicit GameCapture(Options opt) : opt_(std::move(opt)) {}
 
     int run() {
+        registerVulkanLayers(opt_.runtimeDir);
         if (!frames_.open(opt_.pipeName)) {
             logJson("error", ",\"message\":\"could not create frame pipe\"");
             return 1;

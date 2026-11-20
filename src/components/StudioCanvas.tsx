@@ -1,8 +1,9 @@
-import { useEffect, useRef, type MutableRefObject, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useEffect, useRef, type MutableRefObject, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import type { EncoderSettings, MediaSource, RenderStats, Scene, StudioLayer } from '../types/studio'
 import type { ChatMessage } from '../types/platform'
 import type { BrowserFrame } from '../hooks/useBrowserSources'
 import type { GameFrame } from '../hooks/useGameCapture'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from './ui/context-menu'
 
 interface StudioCanvasProps {
   canvasRef: RefObject<HTMLCanvasElement | null>
@@ -15,6 +16,10 @@ interface StudioCanvasProps {
   onUpdate: (id: string, patch: Partial<StudioLayer>, transient?: boolean) => void
   onBeginChange: () => void
   onEndChange: () => void
+  /** Right-click layer actions from the canvas menu. */
+  onLayerAction?: (action: 'delete' | 'duplicate' | 'move-up' | 'move-down' | 'toggle-lock' | 'toggle-visible', id: string) => void
+  /** Add a layer from the empty-canvas right-click menu. */
+  onAddLayer?: (type: 'text' | 'chat' | 'shape' | 'camera' | 'capture') => void
   statsRef?: MutableRefObject<RenderStats>
   chatMessages?: ChatMessage[]
   alerts?: ChatMessage[]
@@ -29,7 +34,12 @@ interface StudioCanvasProps {
   outputResolution?: string
 }
 
-type DragState = { id: string; startX: number; startY: number; x: number; y: number; width: number; height: number; resize: boolean }
+type DragEdge = 'se' | 'n' | 's' | 'e' | 'w'
+type DragState = {
+  id: string; startX: number; startY: number; x: number; y: number; width: number; height: number
+  mode: 'move' | 'resize' | 'crop'; edge: DragEdge
+  crop: { top: number; right: number; bottom: number; left: number }
+}
 
 function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) {
   ctx.beginPath()
@@ -63,7 +73,7 @@ function parseHex(color: string) {
   return [0, 2, 4].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16) || 0)
 }
 
-export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, statsRef, chatMessages = [], alerts = [], browserFrames, gameFrames, gameStatuses = {}, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
+export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, onLayerAction, onAddLayer, statsRef, chatMessages = [], alerts = [], browserFrames, gameFrames, gameStatuses = {}, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const imagesRef = useRef(new Map<string, HTMLImageElement>())
   const videosRef = useRef(new Map<string, HTMLVideoElement>())
@@ -394,7 +404,7 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     const point = logicalPoint(event)
-    const resizeTarget = (event.target as HTMLElement).dataset.resize
+    const resizeTarget = (event.target as HTMLElement).dataset.resize as DragEdge | undefined
     const hit = resizeTarget
       ? selectedLayer
       : [...scene.layers].reverse().find((layer) => layer.visible && point.x >= layer.x && point.x <= layer.x + layer.width && point.y >= layer.y && point.y <= layer.y + layer.height)
@@ -402,7 +412,15 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
     onSelect(hit.id)
     if (hit.locked) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    dragRef.current = { id: hit.id, startX: point.x, startY: point.y, x: hit.x, y: hit.y, width: hit.width, height: hit.height, resize: Boolean(resizeTarget) }
+    // Alt (Option) turns an edge drag into a crop, OBS-style: the edge moves,
+    // the layer's box does not resize or shift. Only media layers can crop.
+    const croppable = ['camera', 'screen', 'media', 'image', 'browser', 'game'].includes(hit.type)
+    const mode = !resizeTarget ? 'move' : event.altKey && croppable ? 'crop' : 'resize'
+    dragRef.current = {
+      id: hit.id, startX: point.x, startY: point.y, x: hit.x, y: hit.y, width: hit.width, height: hit.height,
+      mode, edge: resizeTarget ?? 'se',
+      crop: { top: hit.cropTop ?? 0, right: hit.cropRight ?? 0, bottom: hit.cropBottom ?? 0, left: hit.cropLeft ?? 0 },
+    }
     onBeginChange()
   }
 
@@ -410,11 +428,40 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
     const drag = dragRef.current
     if (!drag) return
     const point = logicalPoint(event)
-    if (drag.resize) {
-      onUpdate(drag.id, { width: Math.max(40, drag.width + point.x - drag.startX), height: Math.max(40, drag.height + point.y - drag.startY) }, true)
-    } else {
-      onUpdate(drag.id, { x: Math.round(drag.x + point.x - drag.startX), y: Math.round(drag.y + point.y - drag.startY) }, true)
+    const dx = point.x - drag.startX
+    const dy = point.y - drag.startY
+    if (drag.mode === 'crop') {
+      const pctX = (dx / Math.max(1, drag.width)) * 100
+      const pctY = (dy / Math.max(1, drag.height)) * 100
+      const crop = { ...drag.crop }
+      if (drag.edge === 'w') crop.left = drag.crop.left + pctX
+      if (drag.edge === 'e') crop.right = drag.crop.right - pctX
+      if (drag.edge === 'n') crop.top = drag.crop.top + pctY
+      if (drag.edge === 's' || drag.edge === 'se') crop.bottom = drag.crop.bottom - pctY
+      if (drag.edge === 'se') crop.right = drag.crop.right - pctX
+      // Clamp like the numeric crop fields: each side 0–45 % of the source.
+      crop.left = Math.max(0, Math.min(45, crop.left))
+      crop.right = Math.max(0, Math.min(45, crop.right))
+      crop.top = Math.max(0, Math.min(45, crop.top))
+      crop.bottom = Math.max(0, Math.min(45, crop.bottom))
+      onUpdate(drag.id, {
+        cropLeft: Math.round(crop.left * 10) / 10,
+        cropRight: Math.round(crop.right * 10) / 10,
+        cropTop: Math.round(crop.top * 10) / 10,
+        cropBottom: Math.round(crop.bottom * 10) / 10,
+      }, true)
+      return
     }
+    if (drag.mode === 'resize') {
+      const patch: Partial<StudioLayer> = {}
+      if (drag.edge === 'se' || drag.edge === 'e') patch.width = Math.max(40, drag.width + dx)
+      if (drag.edge === 'se' || drag.edge === 's') patch.height = Math.max(40, drag.height + dy)
+      if (drag.edge === 'w') { patch.x = Math.round(drag.x + dx); patch.width = Math.max(40, drag.width - dx) }
+      if (drag.edge === 'n') { patch.y = Math.round(drag.y + dy); patch.height = Math.max(40, drag.height - dy) }
+      onUpdate(drag.id, patch, true)
+      return
+    }
+    onUpdate(drag.id, { x: Math.round(drag.x + dx), y: Math.round(drag.y + dy) }, true)
   }
 
   const handlePointerUp = () => {
@@ -429,31 +476,72 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
     if (value !== null) onUpdate(selectedLayer.id, { text: value })
   }
 
+  // Right-click selects whatever layer is under the cursor, so the menu acts
+  // on it directly — same as right-clicking a layer in the layers list.
+  const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const rect = wrapRef.current!.getBoundingClientRect()
+    const point = { x: (event.clientX - rect.left) * logicalWidth / rect.width, y: (event.clientY - rect.top) * logicalHeight / rect.height }
+    const hit = [...scene.layers].reverse().find((layer) => layer.visible && point.x >= layer.x && point.x <= layer.x + layer.width && point.y >= layer.y && point.y <= layer.y + layer.height)
+    onSelect(hit?.id ?? null)
+  }
+
   return (
-    <div
-      ref={wrapRef}
-      className={`studio-canvas-wrap${logicalHeight > logicalWidth ? ' vertical' : ''}`}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onDoubleClick={handleDoubleClick}
-    >
-      <canvas ref={canvasRef} className="studio-canvas" aria-label="Interactive program output. Select and drag scene layers." />
-      {showSafe && <div className="safe-area"><span>ACTION SAFE</span><i /></div>}
-      {selectedLayer && (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
         <div
-          className={`selection-box ${selectedLayer.locked ? 'is-locked' : ''}`}
-          style={{
-            left: `${selectedLayer.x / (logicalWidth / 100)}%`, top: `${selectedLayer.y / (logicalHeight / 100)}%`,
-            width: `${selectedLayer.width / (logicalWidth / 100)}%`, height: `${selectedLayer.height / (logicalHeight / 100)}%`,
-            transform: `rotate(${selectedLayer.rotation}deg)`,
-          }}
+          ref={wrapRef}
+          className={`studio-canvas-wrap${logicalHeight > logicalWidth ? ' vertical' : ''}`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
         >
-          <span className="selection-label">{selectedLayer.name}</span>
-          {!selectedLayer.locked && <span className="resize-handle" data-resize="se" aria-hidden="true" />}
+          <canvas ref={canvasRef} className="studio-canvas" aria-label="Interactive program output. Select and drag scene layers." />
+          {showSafe && <div className="safe-area"><span>ACTION SAFE</span><i /></div>}
+          {selectedLayer && (
+            <div
+              className={`selection-box ${selectedLayer.locked ? 'is-locked' : ''}`}
+              style={{
+                left: `${selectedLayer.x / (logicalWidth / 100)}%`, top: `${selectedLayer.y / (logicalHeight / 100)}%`,
+                width: `${selectedLayer.width / (logicalWidth / 100)}%`, height: `${selectedLayer.height / (logicalHeight / 100)}%`,
+                transform: `rotate(${selectedLayer.rotation}deg)`,
+              }}
+            >
+              <span className="selection-label">{selectedLayer.name}</span>
+              {!selectedLayer.locked && <span className="resize-handle edge-n" data-resize="n" aria-hidden="true" />}
+              {!selectedLayer.locked && <span className="resize-handle edge-s" data-resize="s" aria-hidden="true" />}
+              {!selectedLayer.locked && <span className="resize-handle edge-e" data-resize="e" aria-hidden="true" />}
+              {!selectedLayer.locked && <span className="resize-handle edge-w" data-resize="w" aria-hidden="true" />}
+              {!selectedLayer.locked && <span className="resize-handle" data-resize="se" aria-hidden="true" />}
+            </div>
+          )}
         </div>
-      )}
-    </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        {selectedLayer && onLayerAction ? (
+          <>
+            <ContextMenuItem onSelect={() => onLayerAction('toggle-visible', selectedLayer.id)}>{selectedLayer.visible ? 'Hide layer' : 'Show layer'}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onLayerAction('toggle-lock', selectedLayer.id)}>{selectedLayer.locked ? 'Unlock layer' : 'Lock layer'}</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onLayerAction('move-up', selectedLayer.id)}>Move up</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onLayerAction('move-down', selectedLayer.id)}>Move down</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onLayerAction('duplicate', selectedLayer.id)}>Duplicate</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onSelect={() => onLayerAction('delete', selectedLayer.id)}>Delete layer</ContextMenuItem>
+          </>
+        ) : onAddLayer ? (
+          <>
+            <ContextMenuItem onSelect={() => onAddLayer('text')}>Add text</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onAddLayer('chat')}>Add chat overlay</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onAddLayer('shape')}>Add shape</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onAddLayer('camera')}>Add camera</ContextMenuItem>
+            <ContextMenuItem onSelect={() => onAddLayer('capture')}>Add display or window capture</ContextMenuItem>
+          </>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
   )
 }

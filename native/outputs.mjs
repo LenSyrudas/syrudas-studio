@@ -22,9 +22,10 @@ function hasNalType(packet, type) {
 // disconnected service never applies backpressure to the master encoder or
 // to any other destination.
 export class DestinationOutputManager {
-  constructor({ executable, destinations, autoReconnect = true, onHealth, redact = String }) {
+  constructor({ executable, destinations, autoReconnect = true, onHealth, redact = String, multitrackCapable = false }) {
     this.executable = executable
     this.autoReconnect = autoReconnect
+    this.multitrackCapable = multitrackCapable
     this.onHealth = onHealth
     this.redact = redact
     this.active = false
@@ -47,6 +48,7 @@ export class DestinationOutputManager {
         url: destination.url,
         kind: destination.kind ?? 'rtmp',
         format: destination.format ?? 'flv',
+        vodTrack: destination.vodTrack === true,
         bytes: 0,
         state: 'idle',
         attempt: 0,
@@ -106,21 +108,29 @@ export class DestinationOutputManager {
     output.lastError = undefined
     output.nextRetryAt = undefined
     output.log = ''
+    output.progressLog = ''
     const generation = ++output.generation
     this.emit()
 
     const localFile = output.kind === 'file'
     const format = localFile && output.format === 'mp4' ? 'mp4' : localFile && output.format === 'mkv' ? 'matroska' : 'flv'
+    // Twitch VOD track: publish both audio tracks (program + clean VOD feed) —
+    // upstream FFmpeg 8.0+ writes multitrack FLV automatically when several
+    // audio streams are mapped. MKV/MP4 recordings carry both tracks natively.
+    // Older FFmpeg builds degrade to the program track only.
+    const flvOutput = !localFile || format === 'flv'
+    const carryVod = Boolean(output.vodTrack) && (!flvOutput || this.multitrackCapable)
     const child = spawn(this.executable, [
       '-hide_banner', '-loglevel', 'info', '-nostdin',
+      '-stats_period', '1', '-progress', 'pipe:3',
       '-fflags', '+genpts',
       ...(localFile
         ? ['-analyzeduration', '2000000', '-probesize', '5000000']
         : ['-analyzeduration', '0', '-probesize', '100000']),
       '-f', 'mpegts', '-i', 'pipe:0',
-      '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-flush_packets', '1',
+      '-map', '0:v:0', ...(carryVod ? ['-map', '0:a?'] : ['-map', '0:a:0?']), '-c', 'copy', '-flush_packets', '1',
       ...(localFile ? ['-y', ...(format === 'mp4' ? ['-movflags', '+faststart'] : []), '-f', format, output.url] : ['-rw_timeout', '10000000', '-f', 'flv', output.url]),
-    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
+    ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe', 'pipe'] })
     output.process = child
     output.closePromise = new Promise((resolve) => child.once('close', resolve))
     child.stdin.on('error', (error) => {
@@ -139,13 +149,28 @@ export class DestinationOutputManager {
     child.stderr.on('data', (chunk) => {
       if (generation !== output.generation) return
       output.log = (output.log + '\n' + this.redact(chunk.toString())).slice(-5000)
-      const stats = [...output.log.matchAll(/size=\s*(\d+)kB\s+time=\d+:\d+:([\d.]+)\s+bitrate=\s*(\S+)\s+speed=\s*([\d.]+)x/g)].at(-1)
-      if (stats && Number(stats[1]) > 0 && Number(stats[2]) > 0 && this.active && !this.stopping) {
-        output.state = 'live'
-        output.bytes = Number(stats[1]) * 1024
-        output.bitrate = stats[3]
-        output.speed = Number(stats[4])
-        this.emit()
+    })
+    // FFmpeg 8.0+ prints periodic stats only through -progress on a pipe, not
+    // stderr — parse the key=value blocks for live telemetry.
+    child.stdio[3].on('data', (chunk) => {
+      if (generation !== output.generation) return
+      output.progressLog = (output.progressLog ?? '') + chunk.toString()
+      let marker = output.progressLog.indexOf('progress=')
+      while (marker !== -1) {
+        const lineEnd = output.progressLog.indexOf('\n', marker)
+        if (lineEnd === -1) break
+        const block = output.progressLog.slice(0, lineEnd)
+        output.progressLog = output.progressLog.slice(lineEnd + 1)
+        const fields = Object.fromEntries(block.split('\n').map((line) => line.split('=')).filter((pair) => pair.length === 2 && pair[0]))
+        const bytes = Number(fields.total_size)
+        if (bytes > 0 && this.active && !this.stopping) {
+          output.state = 'live'
+          output.bytes = bytes
+          output.bitrate = fields.bitrate
+          output.speed = Number.parseFloat(fields.speed) || 0
+          this.emit()
+        }
+        marker = output.progressLog.indexOf('progress=')
       }
     })
 

@@ -4,6 +4,22 @@ import { Slider } from './ui/slider'
 import { Switch } from './ui/switch'
 import type { MediaSource } from '../types/studio'
 
+/** Channel title: shows the source name; double-click to rename it in place. */
+function ChannelName({ source, onUpdate }: { source: MediaSource; onUpdate: (id: string, patch: Partial<MediaSource>) => void }) {
+  const [editing, setEditing] = useState(false)
+  if (editing) {
+    return <input
+      className="channel-rename"
+      autoFocus
+      defaultValue={source.name}
+      aria-label="Rename audio channel"
+      onBlur={(event) => { const name = event.target.value.trim(); if (name) onUpdate(source.id, { name }); setEditing(false) }}
+      onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(false) }}
+    />
+  }
+  return <b title={`${source.name} — double-click to rename`} onDoubleClick={() => setEditing(true)}>{source.name}</b>
+}
+
 interface AudioMixerProps {
   sources: MediaSource[]
   levels: Record<string, number>
@@ -24,14 +40,15 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
           const filters = source.filters
           return (
             <div className={`channel production-channel ${source.muted ? 'is-muted' : ''}`} key={source.id}>
-              <div className="channel-title">{source.type === 'microphone' || source.type === 'audio' ? <Mic size={15} /> : source.type === 'app-audio' ? <AudioLines size={15} /> : <MonitorUp size={15} />}<div><b>{source.name}</b><span>{source.muted ? 'Muted' : source.monitor ? 'Mix + monitor' : 'Program mix'}</span></div></div>
+              <div className="channel-title">{source.type === 'microphone' || source.type === 'audio' ? <Mic size={15} /> : source.type === 'app-audio' ? <AudioLines size={15} /> : <MonitorUp size={15} />}<div><ChannelName source={source} onUpdate={onUpdate} /><span>{source.muted ? 'Muted' : source.monitor ? 'Mix + monitor' : 'Program mix'}{source.detail ? ` · ${source.detail}` : ''}</span></div></div>
               <div className="meter" aria-label={`${source.name} level ${Math.round((levels[source.id] ?? 0) * 100)} percent`}><i style={{ transform: `scaleX(${Math.max(0.015, source.muted ? 0 : levels[source.id] ?? 0)})` }} /></div>
               <div className="volume-row"><span>{source.volume}</span><Slider value={[source.volume]} onValueChange={([value]) => onUpdate(source.id, { volume: value })} max={100} aria-label={`${source.name} volume`} /><button className={source.muted ? '' : 'connected'} aria-label={`${source.muted ? 'Unmute' : 'Mute'} ${source.name}`} onClick={() => onUpdate(source.id, { muted: !source.muted })}>{source.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</button></div>
               <div className="channel-actions"><button className={source.monitor ? 'active' : ''} onClick={() => onUpdate(source.id, { monitor: !source.monitor })}><Headphones size={12} /> Monitor</button><button className={expanded === source.id ? 'active' : ''} onClick={() => setExpanded(expanded === source.id ? null : source.id)}><SlidersHorizontal size={12} /> Filters</button><button aria-label={`Remove ${source.name}`} onClick={() => onRemove(source.id)}><Trash2 size={12} /></button></div>
-              <div className="channel-buses" title="Which mixes this source feeds — main 16:9 program, vertical 9:16, or both">
+              <div className="channel-buses" title="Which mixes this source feeds — main 16:9 program, vertical 9:16, or the Twitch VOD track">
                 <span>Feeds</span>
                 <button className={source.mixMain !== false ? 'active' : ''} aria-label={`${source.name} in main mix`} onClick={() => onUpdate(source.id, { mixMain: source.mixMain === false })}>Main</button>
                 <button className={source.mixVertical !== false ? 'active' : ''} aria-label={`${source.name} in vertical mix`} onClick={() => onUpdate(source.id, { mixVertical: source.mixVertical === false })}>9:16</button>
+                <button className={source.mixVod !== false ? 'active' : ''} aria-label={`${source.name} in Twitch VOD track`} title="Off removes this source from the Twitch VOD track and the clean recording feed — for music Twitch would mute" onClick={() => onUpdate(source.id, { mixVod: source.mixVod === false })}>VOD</button>
               </div>
               {expanded === source.id && <div className="audio-filter-panel">
                 <div className="filter-toggle-row"><span>Noise suppression</span><Switch checked={filters.noiseSuppression} onCheckedChange={(noiseSuppression) => onUpdate(source.id, { filters: { ...filters, noiseSuppression } })} /></div>
@@ -47,7 +64,7 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
           )
         })}
         {!audioSources.length && <button className="mixer-empty" onClick={onAdd}><Plus size={18} /><span>Add a microphone or display with audio</span></button>}
-        <div className="mix-output"><span>OUTPUTS</span><b>Program mix · Vertical mix</b><small>48 kHz · processed · per-source bus split</small></div>
+        <div className="mix-output"><span>OUTPUTS</span><b>Program · Vertical · VOD</b><small>48 kHz · processed · per-source bus split</small></div>
       </div>
     </section>
   )

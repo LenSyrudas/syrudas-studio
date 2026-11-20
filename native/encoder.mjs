@@ -7,18 +7,21 @@ import { existsSync } from 'node:fs'
 import ffmpegStatic from 'ffmpeg-static'
 import { multitrackArguments, probeEncoders, selectEncoder, videoArguments } from './encoders.mjs'
 import { DestinationOutputManager } from './outputs.mjs'
-import { writeToChildStdin } from './stream-write.mjs'
+import { writeToChildStdin, writeToStream } from './stream-write.mjs'
 
 const activeStates = new Set(['starting', 'live', 'stopping'])
 
 /**
- * Resolve the FFmpeg executable: SYRUDAS_FFMPEG_PATH lets advanced users point at
- * a newer build (FFmpeg 7.1+ unlocks Enhanced-RTMP multitrack for Twitch
- * Enhanced Broadcasting); otherwise the bundled binary is used.
+ * Resolve the FFmpeg executable: SYRUDAS_FFMPEG_PATH lets advanced users point
+ * at another build; otherwise the bundled FFmpeg (native/bin, 9.x — multitrack
+ * FLV for Twitch Enhanced Broadcasting and VOD tracks needs 8.0+); the legacy
+ * ffmpeg-static copy is the last resort.
  */
 export function resolveFfmpegExecutable() {
   const override = String(process.env.SYRUDAS_FFMPEG_PATH ?? '').trim()
   if (override && existsSync(override)) return override
+  const bundled = path.join(fileURLToPath(new URL('.', import.meta.url)), 'bin', 'ffmpeg.exe').replace('app.asar', 'app.asar.unpacked')
+  if (existsSync(bundled)) return bundled
   return ffmpegStatic?.replace('app.asar', 'app.asar.unpacked')
 }
 
@@ -50,6 +53,9 @@ function sanitizeDestination(destination, allowFile) {
     streamKey,
     kind: allowFile && /^file:\/\//i.test(serverUrl) ? 'file' : 'rtmp',
     format: 'flv',
+    // Twitch VOD track: publish the clean audio bus as the stream's second
+    // audio track so Twitch can strip muted sources from the saved VOD.
+    vodTrack: destination?.vodTrack === true,
   }
 }
 
@@ -58,6 +64,7 @@ export class NativeEncoder {
     this.process = null
     this.state = 'stopped'
     this.stopping = false
+    this.liveEmitted = false
     this.secrets = []
     this.lastLog = ''
     this.exitPromise = null
@@ -128,7 +135,7 @@ export class NativeEncoder {
       if (!path.isAbsolute(requestedPath)) throw new Error('Choose an absolute recording path')
       const filePath = path.resolve(requestedPath)
       if (path.extname(filePath).toLowerCase() !== `.${format}`) throw new Error(`Choose an absolute .${format} recording path`)
-      localDestination = { id: '__local_recording__', name: 'Local recording', url: filePath, kind: 'file', format, streamKey: '' }
+      localDestination = { id: '__local_recording__', name: 'Local recording', url: filePath, kind: 'file', format, streamKey: '', vodTrack: config.vodTrack === true }
       this.recordingStatus = { state: 'starting', path: filePath, format, bytes: 0 }
     } else {
       this.recordingStatus = null
@@ -150,6 +157,13 @@ export class NativeEncoder {
     const qualityPreset = ['quality', 'balanced', 'low-latency'].includes(config.qualityPreset) ? config.qualityPreset : 'quality'
     const rateControl = 'CBR'
     const keyframeInterval = Math.max(1, Math.min(4, Math.round(Number(config.keyframeInterval) || 2)))
+    const advanced = {
+      nvencPreset: config.nvencPreset,
+      tuning: config.tuning,
+      multipass: config.multipass,
+      bFrames: config.bFrames,
+      profile: config.profile,
+    }
 
     // Twitch Enhanced Broadcasting: several quality encodes are muxed as one
     // Enhanced-RTMP multitrack connection straight to the Twitch ingest URL —
@@ -159,10 +173,14 @@ export class NativeEncoder {
       if (localDestination) throw new Error('Enhanced Broadcasting applies to Twitch destinations, not local recordings')
       if (remoteDestinations.length !== 1) throw new Error('Enhanced Broadcasting sessions publish exactly one destination')
       if (streamCodec !== 'h264') throw new Error('Enhanced Broadcasting publishes H.264 tracks only')
-      if (!capabilities.multitrack) throw new Error('Enhanced Broadcasting needs FFmpeg 7.1 or newer. Set SYRUDAS_FFMPEG_PATH to a current FFmpeg build to enable it.')
+      if (!capabilities.multitrack) throw new Error('Enhanced Broadcasting needs FFmpeg 8.0 or newer. Set SYRUDAS_FFMPEG_PATH to a current FFmpeg build to enable it.')
     }
+    // A second audio track (the Twitch VOD / clean-feed mix) enters the session
+    // as an extra audio-only webm on pipe:3. Enhanced Broadcasting publishes one
+    // multitrack FLV connection and cannot carry it; audio-less sessions skip it.
+    const vodTrack = config.vodTrack === true && !multitrackTracks && config.hasAudio !== false
 
-    this.encoderStatus = { encoderId: selected.id, encoderName: selected.name, hardware: true, qualityPreset, rateControl, keyframeInterval, streamCodec: streamCodec === 'hevc' ? 'HEVC' : streamCodec === 'av1' ? 'AV1' : 'H.264', ...(multitrackTracks ? { multitrack: multitrackTracks.length } : {}) }
+    this.encoderStatus = { encoderId: selected.id, encoderName: selected.name, hardware: true, qualityPreset, rateControl, keyframeInterval, streamCodec: streamCodec === 'hevc' ? 'HEVC' : streamCodec === 'av1' ? 'AV1' : 'H.264', ...(multitrackTracks ? { multitrack: multitrackTracks.length } : {}), ...(advanced.nvencPreset ? { nvencPreset: advanced.nvencPreset } : {}), ...(advanced.tuning ? { tuning: advanced.tuning } : {}), ...(advanced.multipass ? { multipass: advanced.multipass } : {}), ...(advanced.bFrames !== undefined ? { bFrames: advanced.bFrames } : {}), ...(advanced.profile ? { profile: advanced.profile } : {}) }
 
     this.onStatus = onStatus
     this.destinationNames = remoteDestinations.map((item) => item.name)
@@ -170,6 +188,7 @@ export class NativeEncoder {
     this.lastTelemetry = {}
     this.secrets = remoteDestinations.map((item) => item.streamKey).filter(Boolean)
     this.stopping = false
+    this.liveEmitted = false
     this.lastLog = ''
     this.state = 'starting'
     this.outputManager = null
@@ -178,8 +197,9 @@ export class NativeEncoder {
       const target = remoteDestinations[0]
       args = [
         '-hide_banner', '-loglevel', 'info', '-nostdin',
+        '-stats_period', '1', '-progress', 'pipe:4',
         '-fflags', '+genpts', '-f', 'webm', '-i', 'pipe:0',
-        ...multitrackArguments({ tracks: multitrackTracks, encoderId: selected.id, qualityPreset, keyframeInterval, audioBitrate }),
+        ...multitrackArguments({ tracks: multitrackTracks, encoderId: selected.id, qualityPreset, keyframeInterval, audioBitrate, advanced }),
         '-bsf:v', 'dump_extra', '-f', 'flv', target.url,
       ]
       this.destinationHealth = [{ id: target.id, name: target.name, state: 'connecting', attempt: 1 }]
@@ -188,6 +208,7 @@ export class NativeEncoder {
         executable,
         destinations,
         autoReconnect: config.autoReconnect !== false,
+        multitrackCapable: Boolean(capabilities.multitrack),
         redact: (value) => this.redact(value),
         onHealth: (health) => {
           this.destinationHealth = localDestination ? [] : health
@@ -200,10 +221,12 @@ export class NativeEncoder {
       })
       args = [
         '-hide_banner', '-loglevel', 'info', '-nostdin',
+        '-stats_period', '1', '-progress', 'pipe:4',
         '-fflags', '+genpts', '-f', 'webm', '-i', 'pipe:0',
-        '-map', '0:v:0', '-map', '0:a:0?',
+        ...(vodTrack ? ['-fflags', '+genpts', '-f', 'webm', '-i', 'pipe:3'] : []),
+        '-map', '0:v:0', '-map', '0:a:0?', ...(vodTrack ? ['-map', '1:a:0?'] : []),
         '-vf', `scale=${width}:${height}`,
-        ...videoArguments(selected.id, qualityPreset, streamCodec),
+        ...videoArguments(selected.id, qualityPreset, streamCodec, advanced),
         '-b:v', `${bitrate}M`, '-maxrate', `${bitrate}M`, '-bufsize', `${bitrate * 2}M`,
         '-r', String(fps), '-g', String(fps * keyframeInterval),
         '-c:a', 'aac', '-b:a', `${audioBitrate}k`, '-ar', '48000', '-ac', '2',
@@ -212,9 +235,37 @@ export class NativeEncoder {
     }
 
     this.emitStatus({ state: 'starting', message: `${localDestination ? 'Recording' : 'Starting'} with ${selected.name}` })
-    const child = spawn(executable, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(executable, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe', vodTrack ? 'pipe' : 'ignore', 'pipe'] })
     this.process = child
     child.stdout.on('data', (chunk) => this.outputManager?.write(chunk))
+    // FFmpeg 8.0+ only prints the classic stderr stats line at exit when stderr
+    // is not a TTY; -progress gives periodic machine-readable telemetry instead.
+    let progressBuffer = ''
+    child.stdio[4]?.on('data', (chunk) => {
+      progressBuffer += chunk.toString()
+      let marker = progressBuffer.indexOf('progress=')
+      while (marker !== -1) {
+        const lineEnd = progressBuffer.indexOf('\n', marker)
+        if (lineEnd === -1) break
+        const block = progressBuffer.slice(0, lineEnd)
+        progressBuffer = progressBuffer.slice(lineEnd + 1)
+        const fields = Object.fromEntries(block.split('\n').map((line) => line.split('=')).filter((pair) => pair.length === 2 && pair[0]))
+        const frame = Number(fields.frame)
+        // Progress blocks can lag behind realtime input; the first frame>0
+        // block may arrive after stop() flipped the state to 'stopping'.
+        // Still report that the session went live once, without regressing
+        // the state machine back to 'live'.
+        if (frame > 0 && (this.state !== 'stopping' || !this.liveEmitted)) {
+          this.liveEmitted = true
+          const late = this.state === 'stopping'
+          if (!late) this.state = 'live'
+          if (multitrackTracks) this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'live' }))
+          this.emitStatus({ state: 'live', frame, fps: Number(fields.fps) || 0, bitrate: fields.bitrate, speed: Number.parseFloat(fields.speed) || 0, message: localDestination ? `${selected.name} is recording` : multitrackTracks ? `${selected.name} is publishing ${multitrackTracks.length} encodes` : `${selected.name} is publishing` })
+          if (late) this.lastTelemetry = { ...this.lastTelemetry, state: 'stopping' }
+        }
+        marker = progressBuffer.indexOf('progress=')
+      }
+    })
     this.exitPromise = new Promise((resolve) => {
       child.once('exit', (code, signal) => {
         void (async () => {
@@ -241,12 +292,6 @@ export class NativeEncoder {
     child.stderr.on('data', (chunk) => {
       const text = this.redact(chunk.toString())
       this.lastLog = (this.lastLog + '\n' + text).slice(-6000)
-      const stats = [...this.lastLog.matchAll(/frame=\s*(\d+).*?fps=\s*([\d.]+).*?bitrate=\s*(\S+).*?speed=\s*([\d.]+)x/gs)].at(-1)
-      if (stats && Number(stats[1]) > 0 && this.state !== 'stopping') {
-        this.state = 'live'
-        if (multitrackTracks) this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'live' }))
-        this.emitStatus({ state: 'live', frame: Number(stats[1]), fps: Number(stats[2]), bitrate: stats[3], speed: Number(stats[4]), message: localDestination ? `${selected.name} is recording` : multitrackTracks ? `${selected.name} is publishing ${multitrackTracks.length} encodes` : `${selected.name} is publishing` })
-      }
     })
 
     child.on('error', (error) => {
@@ -281,6 +326,16 @@ export class NativeEncoder {
     await writeToChildStdin(child, buffer)
   }
 
+  /** The VOD/clean audio track arrives on the session's second input (pipe:3). */
+  async writeVodChunk(chunk) {
+    const child = this.process
+    const stream = child?.stdio?.[3]
+    if (!child || !this.running || this.stopping || !stream) throw new Error('The native encoder is not accepting VOD audio')
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    if (!buffer.length) return
+    await writeToStream(stream, buffer)
+  }
+
   async reconnectDestination(id) {
     if (!this.running) return { ok: false, error: 'The native stream is not running' }
     if (!this.outputManager) return { ok: false, error: 'Enhanced Broadcasting sessions publish one multitrack connection — stop and go live again to reconnect' }
@@ -302,6 +357,7 @@ export class NativeEncoder {
     this.state = 'stopping'
     this.emitStatus({ state: 'stopping', message: 'Stopping the master encoder and finalizing outputs' })
     child.stdin.end()
+    child.stdio?.[3]?.end?.()
     const timeout = setTimeout(() => {
       if (this.process) this.process.kill('SIGTERM')
     }, 5000)
@@ -321,6 +377,7 @@ export class NativeEncoder {
     this.secrets = []
     if (this.process) {
       this.process.stdin.destroy()
+      this.process.stdio?.[3]?.destroy?.()
       this.process.kill('SIGTERM')
     }
   }

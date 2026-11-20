@@ -29,6 +29,8 @@ interface Channel {
   analyser: AnalyserNode
   busMain: GainNode
   busVertical: GainNode
+  /** Twitch VOD / clean-feed bus: sources excluded here are muted on saved VODs. */
+  busVod: GainNode
   monitor: GainNode
   /** Per-bus gains for custom per-platform mixes, keyed by mix id. */
   customGains: Map<string, GainNode>
@@ -47,6 +49,7 @@ export class AudioMixerEngine {
   private context: AudioContext | null = null
   private mix: MediaStreamAudioDestinationNode | null = null
   private verticalMix: MediaStreamAudioDestinationNode | null = null
+  private vodMix: MediaStreamAudioDestinationNode | null = null
   private customBuses = new Map<string, CustomBus>()
   private worklet: Promise<void> | null = null
   private channels = new Map<string, Channel>()
@@ -60,6 +63,8 @@ export class AudioMixerEngine {
       this.mix = this.context.createMediaStreamDestination()
       // Second summing bus for the vertical (9:16) track's independent encoder.
       this.verticalMix = this.context.createMediaStreamDestination()
+      // Third bus: the Twitch VOD / clean recording feed (music can be excluded).
+      this.vodMix = this.context.createMediaStreamDestination()
       this.worklet = this.context.audioWorklet.addModule(`${import.meta.env.BASE_URL}audio-worklet.js`)
       this.startMetering()
     }
@@ -124,8 +129,9 @@ export class AudioMixerEngine {
     analyser.fftSize = 512
     const busMain = context.createGain()
     const busVertical = context.createGain()
+    const busVod = context.createGain()
     const monitor = context.createGain()
-    const channel: Channel = { id: media.id, source, highpass, gate, eqLow, eqMid, eqHigh, compressor, limiter, gain, analyser, busMain, busVertical, monitor, customGains: new Map(), generation }
+    const channel: Channel = { id: media.id, source, highpass, gate, eqLow, eqMid, eqHigh, compressor, limiter, gain, analyser, busMain, busVertical, busVod, monitor, customGains: new Map(), generation }
     this.channels.set(media.id, channel)
     this.updateChannel(channel, media)
   }
@@ -144,6 +150,7 @@ export class AudioMixerEngine {
     channel.gain.disconnect()
     channel.busMain.disconnect()
     channel.busVertical.disconnect()
+    channel.busVod.disconnect()
     channel.monitor.disconnect()
     for (const customGain of channel.customGains.values()) customGain.disconnect()
     let tail: AudioNode = channel.source
@@ -176,8 +183,10 @@ export class AudioMixerEngine {
     // bus, both, or neither — independent of its volume/mute, which apply first.
     channel.busMain.gain.setTargetAtTime(media.mixMain === false ? 0 : 1, context.currentTime, 0.015)
     channel.busVertical.gain.setTargetAtTime(media.mixVertical === false ? 0 : 1, context.currentTime, 0.015)
+    channel.busVod.gain.setTargetAtTime(media.mixVod === false ? 0 : 1, context.currentTime, 0.015)
     channel.analyser.connect(channel.busMain).connect(this.mix!)
     channel.analyser.connect(channel.busVertical).connect(this.verticalMix!)
+    channel.analyser.connect(channel.busVod).connect(this.vodMix!)
     // Custom per-platform buses: a source is either audible on the bus or
     // silenced for that platform; the bus master gain applies on top.
     for (const [mixId, bus] of this.customBuses) {
@@ -218,6 +227,11 @@ export class AudioMixerEngine {
   /** The vertical track's independent mix — same per-source processing, its own bus. */
   getVerticalStream() {
     return this.verticalMix?.stream ?? null
+  }
+
+  /** The Twitch VOD / clean-feed mix — sources with mixVod off are silent here. */
+  getVodStream() {
+    return this.vodMix?.stream ?? null
   }
 
   getChannelStream(id: string) {
@@ -284,5 +298,6 @@ export class AudioMixerEngine {
     this.context = null
     this.mix = null
     this.verticalMix = null
+    this.vodMix = null
   }
 }

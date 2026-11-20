@@ -1,6 +1,13 @@
 import { BrowserWindow } from 'electron'
 import { validateBrowserSource } from './browser-policy.mjs'
 
+// Browser sources render real web pages — and real pages pull in dozens of ad
+// and tracking iframes. With Chromium site isolation each of those becomes its
+// own renderer process: a single time.is clock page spawned 227 webContents and
+// starved the whole app. Block the pure ad/tracking hosts at the network layer;
+// the page's own content is untouched.
+const AD_HOSTS = /(^|\.)(doubleclick\.net|googlesyndication\.com|adservice\.google\.(com|com\.[a-z]{2})|googletagservices\.com|adnxs\.com|rubiconproject\.com|pubmatic\.com|openx\.net|criteo\.(com|net)|casalemedia\.com|33across\.com|smartadserver\.com|indexww\.com|3lift\.com|yieldmo\.com|yellowblue\.io|ingage\.tech|everesttech\.net|gumgum\.com|amazon-adsystem\.com|taboola\.com|outbrain\.com|scorecardresearch\.com|quantserve\.com|moatads\.com|adsafeprotected\.com|doubleverify\.com|lijit\.com|sonobi\.com|sharethrough\.com|teads\.tv|bidder\.(io|cloud)|onetrust\.io)$/i
+
 export class BrowserSourceManager {
   constructor(onFrame, onError) {
     this.onFrame = onFrame
@@ -35,6 +42,12 @@ export class BrowserSourceManager {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     contents.session.setPermissionCheckHandler(() => false)
+    contents.session.webRequest.onBeforeRequest((details, callback) => {
+      try {
+        if (AD_HOSTS.test(new URL(details.url).hostname)) return callback({ cancel: true })
+      } catch { /* malformed URL — let Chromium deal with it */ }
+      callback({})
+    })
     contents.on('will-navigate', (event, destination) => {
       if (!/^https?:\/\//i.test(destination)) event.preventDefault()
     })

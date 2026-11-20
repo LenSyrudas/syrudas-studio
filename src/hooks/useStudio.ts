@@ -21,7 +21,7 @@ function loadSaved<T>(key: string, fallback: T): T {
 function makeSource(id: string, name: string, type: MediaSourceType, detail: string): MediaSource {
   return {
     id, name, type, detail, status: 'disconnected', volume: type === 'microphone' || type === 'audio' ? 72 : 100,
-    muted: false, monitor: false, mixMain: true, mixVertical: true, filters: { ...defaultAudioFilters },
+    muted: false, monitor: false, mixMain: true, mixVertical: true, mixVod: true, filters: { ...defaultAudioFilters },
   }
 }
 
@@ -421,7 +421,7 @@ export function useStudio() {
     const defaults = [makeSource('camera-1', 'Camera 01', 'camera', 'No device connected'), makeSource('screen-1', 'Display capture', 'screen', 'No display connected'), makeSource('mic-1', 'Microphone', 'microphone', 'No input connected')]
     setSources(defaults.map((source) => {
       const saved = project.audio.find((item) => item.id === source.id)
-      return saved ? { ...source, volume: saved.volume, muted: saved.muted, monitor: saved.monitor, mixMain: saved.mixMain, mixVertical: saved.mixVertical, filters: saved.filters } : source
+      return saved ? { ...source, volume: saved.volume, muted: saved.muted, monitor: saved.monitor, mixMain: saved.mixMain, mixVertical: saved.mixVertical, mixVod: saved.mixVod, filters: saved.filters } : source
     }))
     commitScenes(project.scenes)
     setActiveSceneId(project.activeSceneId)
@@ -465,6 +465,7 @@ export function useStudio() {
 
   const getProgramAudioStream = useCallback(() => mixer.getProgramStream(), [mixer])
   const getVerticalAudioStream = useCallback(() => mixer.getVerticalStream(), [mixer])
+  const getVodAudioStream = useCallback(() => mixer.getVodStream(), [mixer])
 
   /** Create or live-update a custom per-platform mix bus and return its stream. */
   const resolveAudioMix = useCallback((mix: { volume: number; mutedSources: string[] }) => {
@@ -504,7 +505,7 @@ export function useStudio() {
     sources, devices, refreshDevices, encoder, setEncoder, destinations, setDestinations, enabledDestinations, addDestination, presets, setPresets,
     updateLayer, beginLayerChange, endLayerChange, addLayer, deleteLayer, reorderLayer, copyLayer, pasteLayer,
     addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectAppAudio, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
-    getProgramAudioStream, getVerticalAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere, applyTheme,
+    getProgramAudioStream, getVerticalAudioStream, getVodAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere, applyTheme,
     micLevel, audioLevels, micVolume, setMicVolume, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0,
   }
 }

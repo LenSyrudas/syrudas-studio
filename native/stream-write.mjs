@@ -1,6 +1,5 @@
 // Backpressure must not keep a capture session alive after its input closes.
-export async function writeToChildStdin(child, buffer) {
-  const stream = child?.stdin
+export async function writeToStream(stream, buffer) {
   if (!stream || stream.destroyed || !stream.writable) throw new Error('The native encoder is not accepting frames')
   if (stream.write(buffer)) return
   await new Promise((resolve, reject) => {
@@ -23,4 +22,8 @@ export async function writeToChildStdin(child, buffer) {
     stream.once('close', onClose)
     stream.once('error', onError)
   })
+}
+
+export async function writeToChildStdin(child, buffer) {
+  return writeToStream(child?.stdin, buffer)
 }

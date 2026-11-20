@@ -35,13 +35,14 @@ import { clampToPlatformProfile, getCompatibilityIssues, getPlatformProfile } fr
 import { effectiveEncoder, multitrackLadder, normalizeAudioOverride } from './encoderGroups'
 import { applyPreset as applyOutputPreset, describePreset, snapshotPreset } from './outputPresets'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from './components/ui/context-menu'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select'
 import { Slider } from './components/ui/slider'
 import { Switch } from './components/ui/switch'
 import { useStudio } from './hooks/useStudio'
 import { useNativeStreaming } from './hooks/useNativeStreaming'
 import { useVerticalStudio, VERTICAL_RESOLUTIONS, type VerticalResolution } from './hooks/useVerticalStudio'
-import { useVerticalStreaming } from './hooks/useVerticalStreaming'
+import { useVerticalStreaming, type VerticalEncoderConfig } from './hooks/useVerticalStreaming'
 import { useRules } from './hooks/useRules'
 import { RulesPanel } from './components/RulesPanel'
 import type { RuleAction, RuleSnapshot } from './rules'
@@ -89,11 +90,18 @@ function App() {
   useAppAudio(baseStudio.sources, baseStudio.updateSource)
   const virtualCamera = useVirtualCamera(canvasRef)
   const platforms = usePlatforms()
-  const productionRecording = useProductionRecording(canvasRef, baseStudio.encoder, baseStudio.getProgramAudioStream)
+  // The VOD/clean track only exists when at least one source is excluded from it.
+  const vodActive = useMemo(() => baseStudio.sources.some((source) => source.mixVod === false && Boolean(source.stream?.getAudioTracks().length)), [baseStudio.sources])
+  const productionRecording = useProductionRecording(canvasRef, baseStudio.encoder, baseStudio.getProgramAudioStream, baseStudio.getVodAudioStream, vodActive)
   const studio = useMemo(() => ({ ...baseStudio, ...productionRecording }), [baseStudio, productionRecording])
-  const native = useNativeStreaming(canvasRef, studio.encoder, studio.getProgramAudioStream, studio.resolveAudioMix)
+  const native = useNativeStreaming(canvasRef, studio.encoder, studio.getProgramAudioStream, studio.resolveAudioMix, studio.getVodAudioStream, vodActive)
   const vertical = useVerticalStudio()
-  const verticalStream = useVerticalStreaming(verticalCanvasRef, vertical.resolution, studio.encoder.fps, studio.getVerticalAudioStream)
+  // The vertical canvas gets its own GPU encoder choice — independent of the
+  // main horizontal encode (persisted like the other studio preferences).
+  const [verticalEncoder, setVerticalEncoder] = useState<VerticalEncoderConfig>(() => {
+    try { return { videoEncoder: 'auto', qualityPreset: 'balanced', ...JSON.parse(localStorage.getItem('emit-vertical-encoder') ?? '{}') } } catch { return { videoEncoder: 'auto', qualityPreset: 'balanced' } }
+  })
+  const verticalStream = useVerticalStreaming(verticalCanvasRef, vertical.resolution, studio.encoder.fps, studio.getVerticalAudioStream, verticalEncoder)
   const [canvasTrack, setCanvasTrack] = useState<'main' | 'vertical'>('main')
   const [rightTab, setRightTab] = useState<'design' | 'encoder' | 'recording' | 'platform' | 'outputs' | 'rules'>('design')
   const [leftTab, setLeftTab] = useState<'scenes' | 'sources'>('scenes')
@@ -136,6 +144,10 @@ function App() {
   useEffect(() => {
     localStorage.setItem('emit-auto-reconnect', String(autoReconnect))
   }, [autoReconnect])
+
+  useEffect(() => {
+    localStorage.setItem('emit-vertical-encoder', JSON.stringify(verticalEncoder))
+  }, [verticalEncoder])
 
   const encoderSupport = typeof MediaRecorder !== 'undefined'
   const mainDestinations = useMemo(() => studio.enabledDestinations.filter((destination) => destination.canvas !== 'vertical'), [studio.enabledDestinations])
@@ -221,6 +233,24 @@ function App() {
   const trackAddLayer = isVertical ? vertical.addLayer : studio.addLayer
   const trackDeleteLayer = isVertical ? vertical.deleteLayer : studio.deleteLayer
   const trackReorderLayer = isVertical ? vertical.reorderLayer : studio.reorderLayer
+
+  // Right-click menu actions for the on-canvas context menu. The visible canvas
+  // always belongs to the current track, so the track-scoped helpers apply.
+  const canvasLayerAction = (action: 'delete' | 'duplicate' | 'move-up' | 'move-down' | 'toggle-lock' | 'toggle-visible', id: string) => {
+    const layer = trackActiveScene.layers.find((item) => item.id === id)
+    if (!layer) return
+    if (action === 'delete') trackDeleteLayer(id)
+    else if (action === 'duplicate') { if (isVertical) toast.info('Duplicate is available on the main canvas'); else { studio.copyLayer(id); studio.pasteLayer() } }
+    else if (action === 'move-up') trackReorderLayer(id, 1)
+    else if (action === 'move-down') trackReorderLayer(id, -1)
+    else if (action === 'toggle-lock') trackUpdateLayer(id, { locked: !layer.locked })
+    else if (action === 'toggle-visible') trackUpdateLayer(id, { visible: !layer.visible })
+  }
+  const canvasAddLayer = (type: 'text' | 'chat' | 'shape' | 'camera' | 'capture') => {
+    if (type === 'camera') addTrackCameraLayer()
+    else if (type === 'capture') addTrackCaptureLayer()
+    else trackAddLayer(type)
+  }
 
   const addTrackCameraLayer = () => {
     if (!isVertical) { openCapture('camera'); return }
@@ -454,7 +484,7 @@ function App() {
     }
   })
 
-  const remoteCommandRef = useRef<(command: { action: string; payload: { sceneId?: string; canvas?: 'main' | 'vertical'; sourceId?: string; layerId?: string; visible?: boolean; volume?: number; mixMain?: boolean; mixVertical?: boolean } }, respond: (result: unknown) => void) => void>(() => undefined)
+  const remoteCommandRef = useRef<(command: { action: string; payload: { sceneId?: string; canvas?: 'main' | 'vertical'; sourceId?: string; layerId?: string; visible?: boolean; volume?: number; mixMain?: boolean; mixVertical?: boolean; mixVod?: boolean } }, respond: (result: unknown) => void) => void>(() => undefined)
   remoteCommandRef.current = (command, respond) => {
     void (async () => {
       const { action, payload } = command
@@ -489,7 +519,7 @@ function App() {
       if (action === 'record.stop') { if (!studio.recording) return { ok: false, error: 'Recording is not running', code: 'not_running' }; const ok = await studio.stopRecording(); return { ok, ...(ok ? {} : { error: 'Recording did not finalize cleanly', code: 'finalize_failed' }) } }
       if (action === 'stream.start') { if (native.nativeLive) return { ok: false, error: 'Stream is already running', code: 'already_running' }; const ok = await goLive(); return { ok, ...(ok ? {} : { error: 'The stream could not start', code: 'start_failed' }) } }
       if (action === 'stream.stop') { if (!native.nativeLive && !native.nativeBusy) return { ok: false, error: 'Streaming is not running', code: 'not_running' }; const ok = await endNativeStream(); return { ok, ...(ok ? {} : { error: 'The stream did not stop cleanly', code: 'stop_failed' }) } }
-      if (action === 'audio.get') return { ok: true, sources: studio.sources.map((source) => ({ id: source.id, name: source.name, type: source.type, volume: source.volume, muted: source.muted, connected: source.status === 'connected', buses: [source.mixMain === false ? null : 'main', source.mixVertical === false ? null : 'vertical'].filter(Boolean) })) }
+      if (action === 'audio.get') return { ok: true, sources: studio.sources.map((source) => ({ id: source.id, name: source.name, type: source.type, volume: source.volume, muted: source.muted, connected: source.status === 'connected', buses: [source.mixMain === false ? null : 'main', source.mixVertical === false ? null : 'vertical', source.mixVod === false ? null : 'vod'].filter(Boolean) })) }
       if (action === 'audio.mute') {
         const target = studio.sources.find((source) => source.id === (payload.sourceId || 'mic-1'))
         if (!target) return { ok: false, error: 'Source not found', code: 'source_not_found' }
@@ -506,12 +536,13 @@ function App() {
       if (action === 'audio.buses') {
         const target = studio.sources.find((source) => source.id === payload.sourceId)
         if (!target) return { ok: false, error: 'Source not found', code: 'source_not_found' }
-        if (typeof payload.mixMain !== 'boolean' && typeof payload.mixVertical !== 'boolean') return { ok: false, error: 'Provide mixMain and/or mixVertical as booleans', code: 'missing_bus' }
+        if (typeof payload.mixMain !== 'boolean' && typeof payload.mixVertical !== 'boolean' && typeof payload.mixVod !== 'boolean') return { ok: false, error: 'Provide mixMain, mixVertical, and/or mixVod as booleans', code: 'missing_bus' }
         const mixMain = payload.mixMain ?? (target.mixMain !== false)
         const mixVertical = payload.mixVertical ?? (target.mixVertical !== false)
-        if (!mixMain && !mixVertical) return { ok: false, error: 'A source must feed at least one mix bus — use audio.mute to silence it everywhere', code: 'invalid_buses' }
-        studio.updateSource(target.id, { mixMain, mixVertical })
-        return { ok: true, sourceId: target.id, mixMain, mixVertical, buses: [mixMain ? 'main' : null, mixVertical ? 'vertical' : null].filter(Boolean) }
+        const mixVod = payload.mixVod ?? (target.mixVod !== false)
+        if (!mixMain && !mixVertical && !mixVod) return { ok: false, error: 'A source must feed at least one mix bus — use audio.mute to silence it everywhere', code: 'invalid_buses' }
+        studio.updateSource(target.id, { mixMain, mixVertical, mixVod })
+        return { ok: true, sourceId: target.id, mixMain, mixVertical, mixVod, buses: [mixMain ? 'main' : null, mixVertical ? 'vertical' : null, mixVod ? 'vod' : null].filter(Boolean) }
       }
       if (action === 'layer.visibility') {
         if (!payload.layerId) return { ok: false, error: 'Provide a layerId', code: 'missing_layer' }
@@ -695,10 +726,24 @@ function App() {
                   <PanelLabel action={<span className="count-badge">{trackActiveScene.layers.length}</span>}>LAYERS</PanelLabel>
                   <div className="layer-list">
                     {[...trackActiveScene.layers].reverse().map((layer) => (
-                      <div className={`layer-row ${layer.id === trackSelectedLayerId ? 'active' : ''} ${!layer.visible ? 'muted' : ''}`} key={layer.id}>
-                        <button className="layer-select" onClick={() => trackSetSelectedLayerId(layer.id)}>{layerIcon(layer.type)}<span>{layer.name}</span></button>
-                        <button aria-label={`${layer.visible ? 'Hide' : 'Show'} ${layer.name}`} onClick={() => trackUpdateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
-                      </div>
+                      <ContextMenu key={layer.id}>
+                        <ContextMenuTrigger asChild>
+                          <div className={`layer-row ${layer.id === trackSelectedLayerId ? 'active' : ''} ${!layer.visible ? 'muted' : ''}`} onContextMenu={() => trackSetSelectedLayerId(layer.id)}>
+                            <button className="layer-select" onClick={() => trackSetSelectedLayerId(layer.id)}>{layerIcon(layer.type)}<span>{layer.name}</span></button>
+                            <button aria-label={`${layer.visible ? 'Hide' : 'Show'} ${layer.name}`} onClick={() => trackUpdateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
+                          </div>
+                        </ContextMenuTrigger>
+                        <ContextMenuContent>
+                          <ContextMenuItem onSelect={() => trackUpdateLayer(layer.id, { visible: !layer.visible })}>{layer.visible ? 'Hide layer' : 'Show layer'}</ContextMenuItem>
+                          <ContextMenuItem onSelect={() => trackUpdateLayer(layer.id, { locked: !layer.locked })}>{layer.locked ? 'Unlock layer' : 'Lock layer'}</ContextMenuItem>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem onSelect={() => trackReorderLayer(layer.id, 1)}>Move up</ContextMenuItem>
+                          <ContextMenuItem onSelect={() => trackReorderLayer(layer.id, -1)}>Move down</ContextMenuItem>
+                          {!isVertical && <ContextMenuItem onSelect={() => { studio.copyLayer(layer.id); studio.pasteLayer() }}>Duplicate</ContextMenuItem>}
+                          <ContextMenuSeparator />
+                          <ContextMenuItem variant="destructive" onSelect={() => trackDeleteLayer(layer.id)}>Delete layer</ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
                     ))}
                   </div>
                   <div className="quick-add" data-tour="quick-add">
@@ -775,6 +820,7 @@ function App() {
                   logicalWidth={vertical.logicalWidth} logicalHeight={vertical.logicalHeight} outputResolution={vertical.resolution}
                   selectedLayerId={vertical.selectedLayerId} showSafe={showSafe} onSelect={vertical.setSelectedLayerId}
                   onUpdate={(id, patch) => vertical.updateLayer(id, patch)} onBeginChange={() => undefined} onEndChange={() => undefined}
+                  onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                   chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                   gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
                 /></div>
@@ -786,6 +832,7 @@ function App() {
                 canvasRef={previewCanvasRef} scene={studio.activeScene} sources={studio.sources} encoder={studio.encoder}
                 selectedLayerId={studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange}
+                onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                 chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                 gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>}
@@ -793,13 +840,14 @@ function App() {
                 canvasRef={canvasRef} scene={studioMode ? programScene : studio.activeScene} sources={studio.sources} encoder={studio.encoder}
                 selectedLayerId={studioMode ? null : studio.selectedLayerId} showSafe={showSafe} onSelect={studio.setSelectedLayerId}
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange} statsRef={renderStatsRef}
+                onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                 chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
                 gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
               /></div>
             </div>
             )}
             <div className="transition-bar" data-tour="transition-bar">
-              <div><MousePointer2 size={14} /><span>{isVertical ? 'Portrait 9:16 canvas · independent scenes and outputs' : studioMode ? 'Prepare preview, then transition to program' : 'Drag to move · corner to resize'}</span></div>
+              <div><MousePointer2 size={14} /><span>{isVertical ? 'Portrait 9:16 canvas · independent scenes and outputs' : studioMode ? 'Prepare preview, then transition to program' : 'Drag to move · edges to resize · Alt+edge to crop · right-click for options'}</span></div>
               <div className="transition-controls"><span>TRANSITION</span>
                 {(['Cut', 'Fade'] as const).map((item) => <button key={item} className={transition === item ? 'active' : ''} onClick={() => setTransition(item)}>{item === 'Cut' ? <Zap size={13} /> : <Sparkles size={13} />}{item}</button>)}
                 {transition === 'Fade' && <select className="transition-duration" aria-label="Transition duration" value={transitionDuration} onChange={(event) => setTransitionDuration(Number(event.target.value))}><option value={150}>150 ms</option><option value={300}>300 ms</option><option value={600}>600 ms</option><option value={1000}>1 second</option></select>}
@@ -855,6 +903,17 @@ function App() {
                       </section>
                     )
                   })()}
+                  {trackSelectedLayer.type === 'game' && (
+                    <section className="property-section">
+                      <PanelLabel>GAME TARGET</PanelLabel>
+                      <div className="filter-toggle-row"><span>Hook any fullscreen game</span><Switch aria-label="Hook any fullscreen game" checked={trackSelectedLayer.gameAnyFullscreen === true} onCheckedChange={(checked) => trackUpdateLayer(trackSelectedLayer.id, { gameAnyFullscreen: checked || undefined })} /></div>
+                      {!trackSelectedLayer.gameAnyFullscreen && <div className="platform-form">
+                        <label>Window title — partial match<input value={trackSelectedLayer.gameTitle ?? ''} onChange={(event) => trackUpdateLayer(trackSelectedLayer.id, { gameTitle: event.target.value })} placeholder="e.g. Elden Ring" /></label>
+                        <label>Executable — most reliable<input value={trackSelectedLayer.gameExe ?? ''} onChange={(event) => trackUpdateLayer(trackSelectedLayer.id, { gameExe: event.target.value })} placeholder="game.exe" /></label>
+                      </div>}
+                      <small className="setting-note">Works in exclusive fullscreen — the hook reads the frame straight from the game's graphics pipeline. If the game's window never shows up in the capture dialog, enter its .exe name here and leave the title blank. Games running as administrator need Syrudas started as administrator too; anti-cheat titles block hooks entirely — use display capture for those.</small>
+                    </section>
+                  )}
                   {(trackSelectedLayer.type === 'text' || trackSelectedLayer.type === 'timer') && (
                     <section className="property-section">
                       <PanelLabel>CONTENT</PanelLabel>
@@ -920,6 +979,15 @@ function App() {
                     <label className="select-field"><span>Keyframe interval</span><Select value={String(studio.encoder.keyframeInterval)} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, keyframeInterval: Number(value) }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{[1, 2, 4].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{seconds} second{seconds === 1 ? '' : 's'}</SelectItem>)}</SelectContent></Select></label>
                     <small className="encoder-selection-note">Hardware encoding uses CBR. Local recording has independent settings and its own hardware session.</small>
                     <div className="encoder-status"><span className={native.nativeAvailable && native.nativeInfo && !native.nativeInfo.recommended ? 'status-bad' : 'status-ok'}>{native.nativeAvailable && native.nativeInfo && !native.nativeInfo.recommended ? <X size={13} /> : <Check size={13} />}</span><div><b>{!native.nativeAvailable ? (encoderSupport ? 'Browser capture ready' : 'Browser capture unavailable') : !native.nativeInfo ? 'Detecting hardware encoders' : native.nativeInfo.recommended ? `${native.nativeInfo.encoders.find((item) => item.id === native.nativeInfo?.recommended)?.name} ready` : 'Hardware encoder unavailable'}</b><small>{native.nativeAvailable && !native.nativeInfo?.recommended ? 'Enable an NVIDIA, AMD, or Intel GPU and update its driver' : studio.activeCodec === 'Ready' ? 'Actual encoding support is checked at start' : `Active: ${studio.activeCodec}`}</small></div></div>
+                  </section>
+                  <section className="property-section">
+                    <PanelLabel>ADVANCED GPU</PanelLabel>
+                    <label className="select-field"><span>NVENC preset</span><Select value={studio.encoder.nvencPreset ?? 'auto'} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, nvencPreset: value === 'auto' ? undefined : value as EncoderSettings['nvencPreset'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · follows quality preset</SelectItem>{(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'] as const).map((value) => <SelectItem key={value} value={value}>{value.toUpperCase()} · {value === 'p1' ? 'fastest' : value === 'p7' ? 'best quality' : { p2: 'faster', p3: 'fast', p4: 'medium', p5: 'slow', p6: 'slower' }[value]}</SelectItem>)}</SelectContent></Select></label>
+                    <label className="select-field"><span>Tuning</span><Select value={studio.encoder.tuning ?? 'auto'} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, tuning: value === 'auto' ? undefined : value as EncoderSettings['tuning'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · follows quality preset</SelectItem><SelectItem value="hq">High quality</SelectItem><SelectItem value="ll">Low latency</SelectItem><SelectItem value="ull">Ultra low latency</SelectItem></SelectContent></Select></label>
+                    <label className="select-field"><span>Multipass mode</span><Select value={studio.encoder.multipass ?? 'auto'} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, multipass: value === 'auto' ? undefined : value as EncoderSettings['multipass'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · encoder default</SelectItem><SelectItem value="disabled">Disabled · single pass</SelectItem><SelectItem value="qres">Quarter resolution</SelectItem><SelectItem value="fullres">Full resolution · two-pass</SelectItem></SelectContent></Select></label>
+                    <label className="select-field"><span>B-frames</span><Select value={studio.encoder.bFrames === undefined ? 'auto' : String(studio.encoder.bFrames)} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, bFrames: value === 'auto' ? undefined : Number(value) }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · encoder default</SelectItem>{[0, 1, 2, 3, 4].map((value) => <SelectItem key={value} value={String(value)}>{value}{value === 0 ? ' · lowest latency' : ''}</SelectItem>)}</SelectContent></Select></label>
+                    <label className="select-field"><span>Profile</span><Select value={studio.encoder.profile ?? 'auto'} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, profile: value === 'auto' ? undefined : value as EncoderSettings['profile'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · high</SelectItem><SelectItem value="baseline">Baseline</SelectItem><SelectItem value="main">Main</SelectItem><SelectItem value="high">High</SelectItem></SelectContent></Select></label>
+                    <small className="encoder-selection-note">NVENC preset, tuning, and multipass apply to NVIDIA only; B-frames and profile apply to NVIDIA, AMD, and Intel. Leave on Auto unless you know your GPU headroom.</small>
                   </section>
                   <section className="property-section encoder-summary"><div><span>MASTER OUTPUT</span><b>{studio.encoder.resolution.split('x')[1]}p{studio.encoder.fps}</b></div><div><span>PER DESTINATION</span><b>{studio.encoder.bitrate} Mbps</b></div><button className={studio.recording ? 'stop' : ''} disabled={studio.busy} onClick={studio.recording ? studio.stopRecording : studio.startRecording}>{studio.recording ? <Square size={14} /> : <span className="record-dot" />}{studio.recording ? 'Stop recording' : 'Start local recording'}</button><p>{native.nativeAvailable ? `Native streaming · ${native.nativeStatus.encoderName ?? 'Auto · NVIDIA / AMD / Intel'} · CBR · ${native.nativeStatus.keyframeInterval ?? studio.encoder.keyframeInterval}s keyframes · H.264 High / AAC.` : 'Final codec and hardware path depend on browser/device support.'}</p></section>
                   <ProductionDiagnostics status={native.nativeStatus} renderFps={renderFps} targetFps={studio.encoder.fps} audioChannels={studio.sources.filter((source) => source.stream?.getAudioTracks().length).length} connectedSources={studio.sources.filter((source) => source.status === 'connected').length} />
@@ -993,6 +1061,8 @@ function App() {
                         <label className="select-field"><span>Vertical resolution</span><Select value={vertical.resolution} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} onValueChange={(value) => vertical.setResolution(value as VerticalResolution)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{VERTICAL_RESOLUTIONS.map((value) => <SelectItem key={value} value={value}>{value.replace('x', ' × ')}</SelectItem>)}</SelectContent></Select></label>
                         <div className="range-heading"><span>Vertical bitrate</span><b>{verticalBitrate} <small>Mbps</small></b></div>
                         <Slider value={[verticalBitrate]} onValueChange={([value]) => setVerticalBitrate(value)} min={4} max={20} step={1} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} />
+                        <label className="select-field"><span>Vertical GPU encoder</span><Select value={verticalEncoder.videoEncoder} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} onValueChange={(videoEncoder: EncoderSettings['videoEncoder']) => setVerticalEncoder((current) => ({ ...current, videoEncoder }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto{native.nativeInfo ? ` · ${native.nativeInfo.encoders.find((item) => item.id === native.nativeInfo?.recommended)?.name ?? 'no supported GPU found'}` : ' · detect GPU'}</SelectItem>{native.nativeInfo?.encoders.map((item) => <SelectItem key={item.id} value={item.id} disabled={!item.available}>{item.name}{item.available ? '' : ' · unavailable'}</SelectItem>)}</SelectContent></Select></label>
+                        <label className="select-field"><span>Vertical quality preset</span><Select value={verticalEncoder.qualityPreset} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} onValueChange={(qualityPreset: EncoderSettings['qualityPreset']) => setVerticalEncoder((current) => ({ ...current, qualityPreset }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="quality">Quality</SelectItem><SelectItem value="balanced">Balanced</SelectItem><SelectItem value="low-latency">Low latency</SelectItem></SelectContent></Select></label>
                         <div className="vertical-track-summary"><span>{verticalDestinations.length} vertical destination{verticalDestinations.length === 1 ? '' : 's'} enabled</span><span>{verticalStream.verticalStatus.state === 'live' ? `${verticalStream.verticalStatus.fps ?? studio.encoder.fps} FPS · ${verticalStream.verticalStatus.bitrate ?? `${verticalBitrate} Mbps`}` : verticalStream.verticalStatus.message ?? 'Idle'}</span></div>
                         <button className={`output-preflight ${verticalStream.verticalLive ? 'is-live' : ''}`} disabled={verticalStream.verticalBusy} onClick={() => { setCanvasTrack('vertical'); void (verticalStream.verticalLive ? verticalStream.stopVertical() : goVerticalLive()) }}>
                           <Smartphone size={15} /> {verticalStream.verticalLive ? 'Stop vertical stream' : verticalStream.verticalBusy ? 'Working…' : 'Go live vertical'}

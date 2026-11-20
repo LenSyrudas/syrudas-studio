@@ -40,15 +40,22 @@ export async function probeEncoders(executable) {
 }
 
 /**
- * Enhanced-RTMP multitrack (several quality encodes over one connection, used
- * by Twitch Enhanced Broadcasting) needs the FLV muxer multitrack flag, which
- * landed in FFmpeg 7.1. The bundled FFmpeg may be older; a newer binary can be
- * supplied with SYRUDAS_FFMPEG_PATH.
+ * Multitrack FLV (several quality encodes over one connection, used by Twitch
+ * Enhanced Broadcasting, and the Twitch VOD audio track) is written
+ * automatically by upstream FFmpeg 8.0+; older builds reject a second video
+ * stream outright. Probe the muxer's behavior rather than its help text.
  */
 async function probeMultitrack(executable) {
   try {
-    const { stdout, stderr } = await exec(executable, ['-hide_banner', '-h', 'muxer=flv'], { timeout: 5000, windowsHide: true, maxBuffer: 256 * 1024 })
-    return /multitrack/i.test(`${stdout}\n${stderr}`)
+    await exec(executable, [
+      '-hide_banner', '-loglevel', 'error', '-nostdin',
+      '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=15',
+      '-filter_complex', '[0:v]split=2[mta][mtb]',
+      // Legacy codecs (flv1) are refused on extended tracks — probe with H.264.
+      '-map', '[mta]', '-map', '[mtb]', '-c:v', 'libx264', '-preset', 'ultrafast', '-t', '0.2',
+      '-f', 'flv', process.platform === 'win32' ? 'NUL' : '/dev/null',
+    ], { timeout: 8000, windowsHide: true, maxBuffer: 256 * 1024 })
+    return true
   } catch {
     return false
   }
@@ -65,17 +72,47 @@ export function selectEncoder(capabilities, requested) {
   return selected
 }
 
-export function videoArguments(encoderId, qualityPreset, codec = 'h264') {
+/**
+ * Advanced hardware-encode tuning. NVENC honors everything; QSV/AMF take the
+ * profile and B-frames only (their quality mapping stays on the named preset).
+ */
+function advancedArguments(encoderId, codec, advanced) {
+  if (!advanced) return []
+  const hevc = codec === 'hevc'
+  const av1 = codec === 'av1'
+  const args = []
+  // Profile only applies to H.264/HEVC; AV1 profile pinning is not portable.
+  if (!av1 && ['baseline', 'main', 'high'].includes(advanced.profile)) {
+    if (hevc && advanced.profile === 'high') args.push('-profile:v', 'main')
+    else args.push('-profile:v', advanced.profile)
+  }
+  const bFrames = Number(advanced.bFrames)
+  if (Number.isInteger(bFrames) && bFrames >= 0 && bFrames <= 4) args.push('-bf', String(bFrames))
+  if (encoderId === 'nvenc') {
+    if (['hq', 'll', 'ull'].includes(advanced.tuning)) args.push('-tune', advanced.tuning)
+    if (['disabled', 'qres', 'fullres'].includes(advanced.multipass)) args.push('-multipass', advanced.multipass)
+  }
+  return args
+}
+
+export function videoArguments(encoderId, qualityPreset, codec = 'h264', advanced) {
   const preset = ['quality', 'balanced', 'low-latency'].includes(qualityPreset) ? qualityPreset : 'quality'
   const hevc = codec === 'hevc'
   const av1 = codec === 'av1'
   // AV1 has no profile/pix-fmt pinning across vendors; HEVC uses main profile.
-  const profileArgs = av1 ? [] : ['-profile:v', hevc ? 'main' : 'high']
+  const explicitProfile = !av1 && ['baseline', 'main', 'high'].includes(advanced?.profile)
+  const profileArgs = av1 || explicitProfile ? [] : ['-profile:v', hevc ? 'main' : 'high']
+  const extra = advancedArguments(encoderId, codec, advanced)
   if (encoderId === 'nvenc') {
+    const nvencPreset = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].includes(advanced?.nvencPreset)
+      ? advanced.nvencPreset
+      : preset === 'quality' ? 'p7' : preset === 'balanced' ? 'p5' : 'p3'
     return [
-      '-c:v', av1 ? 'av1_nvenc' : hevc ? 'hevc_nvenc' : 'h264_nvenc', '-preset', preset === 'quality' ? 'p7' : preset === 'balanced' ? 'p5' : 'p3',
+      '-c:v', av1 ? 'av1_nvenc' : hevc ? 'hevc_nvenc' : 'h264_nvenc', '-preset', nvencPreset,
       ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'cbr',
-      ...(preset === 'low-latency' ? ['-tune', 'll'] : []),
+      // Default tuning follows the quality preset; an explicit choice wins.
+      ...(!advanced?.tuning && preset === 'low-latency' ? ['-tune', 'll'] : []),
+      ...extra,
     ]
   }
   if (encoderId === 'amf') {
@@ -83,12 +120,14 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264') {
       '-c:v', av1 ? 'av1_amf' : hevc ? 'hevc_amf' : 'h264_amf', '-quality', preset === 'quality' ? 'quality' : preset === 'balanced' ? 'balanced' : 'speed',
       ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'cbr',
       ...(preset === 'low-latency' ? ['-usage', 'lowlatency'] : []),
+      ...extra,
     ]
   }
   if (encoderId === 'qsv') {
     return [
       '-c:v', av1 ? 'av1_qsv' : hevc ? 'hevc_qsv' : 'h264_qsv', '-preset', preset === 'quality' ? 'slow' : preset === 'balanced' ? 'medium' : 'veryfast',
       ...profileArgs, '-pix_fmt', 'nv12',
+      ...extra,
     ]
   }
   throw new Error('Choose NVIDIA NVENC, AMD AMF, or Intel Quick Sync')
@@ -99,8 +138,8 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264') {
  * pinned to its stream index (`-c:v:1`, `-b:v:1`, …) so one FFmpeg process can
  * run several hardware encodes — the Twitch Enhanced Broadcasting ladder.
  */
-export function videoArgumentsForTrack(encoderId, qualityPreset, trackIndex) {
-  const args = videoArguments(encoderId, qualityPreset)
+export function videoArgumentsForTrack(encoderId, qualityPreset, trackIndex, codec = 'h264', advanced) {
+  const args = videoArguments(encoderId, qualityPreset, codec, advanced)
   return args.map((value, index) => {
     if (index % 2 === 0 && value === '-c:v') return `-c:v:${trackIndex}`
     if (index % 2 === 0 && value === '-profile:v') return `-profile:v:${trackIndex}`
@@ -115,7 +154,7 @@ export function videoArgumentsForTrack(encoderId, qualityPreset, trackIndex) {
  * `tracks` is a ladder of { width, height, fps, bitrate } rungs; the first is
  * the source presentation. Audio is published once, shared by all rungs.
  */
-export function multitrackArguments({ tracks, encoderId, qualityPreset, keyframeInterval, audioBitrate }) {
+export function multitrackArguments({ tracks, encoderId, qualityPreset, keyframeInterval, audioBitrate, advanced }) {
   if (!Array.isArray(tracks) || !tracks.length) throw new Error('Enhanced Broadcasting needs at least one encode')
   const split = tracks.map((_, index) => `[v${index}in]`).join('')
   const filters = [`[0:v]split=${tracks.length}${split}`, ...tracks.map((track, index) => `[v${index}in]scale=${track.width}:${track.height}[v${index}]`)]
@@ -125,14 +164,14 @@ export function multitrackArguments({ tracks, encoderId, qualityPreset, keyframe
     const fps = track.fps === 60 ? 60 : 30
     args.push(
       '-map', `[v${index}]`,
-      ...videoArgumentsForTrack(encoderId, qualityPreset, index),
+      ...videoArgumentsForTrack(encoderId, qualityPreset, index, 'h264', advanced),
       '-b:v:' + index, `${bitrate}M`, '-maxrate:v:' + index, `${bitrate}M`, '-bufsize:v:' + index, `${bitrate * 2}M`,
       '-r:v:' + index, String(fps), '-g:' + index, String(fps * Math.max(1, Math.min(4, keyframeInterval || 2))),
     )
   })
   args.push(
     '-map', '0:a:0?', '-c:a', 'aac', '-b:a', `${audioBitrate}k`, '-ar', '48000', '-ac', '2',
-    '-flvflags', 'multitrack', '-flush_packets', '1',
+    '-flush_packets', '1',
   )
   return args
 }

@@ -41,3 +41,6 @@ native/appaudio/bin/*.exp
 native/appaudio/bin/*.lib
 
 native/vcam/bin/
+
+# Bundled FFmpeg 9.x binary (fetched by scripts/fetch-ffmpeg.mjs, ~100 MB)
+native/bin/

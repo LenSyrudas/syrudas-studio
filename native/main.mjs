@@ -242,12 +242,19 @@ function sanitizeStreamConfig(config) {
     rateControl: config?.rateControl,
     keyframeInterval: config?.keyframeInterval,
     streamCodec: ['hevc', 'av1'].includes(config?.streamCodec) ? config.streamCodec : 'h264',
+    nvencPreset: ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].includes(config?.nvencPreset) ? config.nvencPreset : undefined,
+    tuning: ['hq', 'll', 'ull'].includes(config?.tuning) ? config.tuning : undefined,
+    multipass: ['disabled', 'qres', 'fullres'].includes(config?.multipass) ? config.multipass : undefined,
+    bFrames: Number.isInteger(Number(config?.bFrames)) && Number(config.bFrames) >= 0 && Number(config.bFrames) <= 4 ? Number(config.bFrames) : undefined,
+    profile: ['baseline', 'main', 'high'].includes(config?.profile) ? config.profile : undefined,
+    vodTrack: config?.vodTrack === true,
     ...(tracks.length ? { multitrack: { tracks } } : {}),
     destinations: Array.isArray(config?.destinations) ? config.destinations.map((item) => ({
       id: String(item?.id ?? item?.name ?? '').slice(0, 80),
       name: String(item?.name ?? '').slice(0, 80),
       serverUrl: String(item?.serverUrl ?? '').slice(0, 2048),
       streamKey: String(item?.streamKey ?? '').slice(0, 2048),
+      vodTrack: item?.vodTrack === true,
     })) : [],
   }
 }
@@ -270,6 +277,17 @@ ipcMain.handle('syrudas:engine-chunk', async (_event, sessionId, chunk) => {
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Frame delivery failed' }
+  }
+})
+
+ipcMain.handle('syrudas:engine-vod-chunk', async (_event, sessionId, chunk) => {
+  try {
+    const engine = getStreamSession(sessionName(sessionId))
+    if (!engine) throw new Error('The encoder session is not running')
+    await engine.writeVodChunk(chunk)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'VOD audio delivery failed' }
   }
 })
 
@@ -366,6 +384,7 @@ ipcMain.handle('syrudas:recording-start', async (_event, config) => {
       qualityPreset: config?.qualityPreset,
       rateControl: config?.rateControl,
       keyframeInterval: config?.keyframeInterval,
+      vodTrack: config?.vodTrack === true,
       destinations: [],
       localRecording: { path: filePath, format },
     }, (status) => {
@@ -383,6 +402,15 @@ ipcMain.handle('syrudas:recording-chunk', async (_event, chunk) => {
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Recording frame delivery failed' }
+  }
+})
+
+ipcMain.handle('syrudas:recording-vod-chunk', async (_event, chunk) => {
+  try {
+    await recordingEncoder.writeVodChunk(chunk)
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Recording VOD audio delivery failed' }
   }
 })
 

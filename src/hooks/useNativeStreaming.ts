@@ -8,7 +8,10 @@ import { useRecoveryHistory } from './useRecoveryHistory'
 
 interface SessionRuntime {
   recorder: MediaRecorder | null
+  /** Second audio-only recorder feeding the session's VOD/clean track (pipe:3). */
+  vodRecorder: MediaRecorder | null
   queue: Promise<void>
+  vodQueue: Promise<void>
 }
 
 /** Graceful MediaRecorder stop with a 5s deadline. Does NOT stop the shared capture tracks — the stream is shared across encode sessions. */
@@ -31,6 +34,8 @@ export function useNativeStreaming(
   encoder: EncoderSettings,
   getProgramAudioStream: () => MediaStream | null,
   resolveAudioMix?: (mix: AudioMixConfig) => MediaStream | null,
+  getVodAudioStream?: () => MediaStream | null,
+  vodActive?: boolean,
 ) {
   const [nativeInfo, setNativeInfo] = useState<NativeInfo | null>(null)
   // Per-session statuses from the native encoder pool; aggregated for the UI.
@@ -86,8 +91,9 @@ export function useNativeStreaming(
     setStatusBySession((current) => Object.fromEntries(Object.entries(current).map(([id, status]) => [id, { ...status, state: 'stopping' as const, message: 'Finishing the native stream' }])))
     for (const [, runtime] of runtimes) {
       if (runtime.recorder && runtime.recorder.state !== 'inactive') await stopRecorder(runtime.recorder)
+      if (runtime.vodRecorder && runtime.vodRecorder.state !== 'inactive') await stopRecorder(runtime.vodRecorder)
     }
-    const combinedQueue = Promise.all(runtimes.map(([, runtime]) => runtime.queue))
+    const combinedQueue = Promise.all(runtimes.map(([, runtime]) => runtime.queue).concat(runtimes.map(([, runtime]) => runtime.vodQueue)))
     const result = await finishNativeCapture(combinedQueue, async () => {
       const results = await Promise.all(sessionIds.map((id) => window.syrudasNative!.stop(id)))
       const failed = results.find((entry) => !entry.ok)
@@ -145,6 +151,7 @@ export function useNativeStreaming(
       for (const id of startedIds) {
         const runtime = runtimesRef.current.get(id)
         if (runtime?.recorder && runtime.recorder.state !== 'inactive') await stopRecorder(runtime.recorder)
+        if (runtime?.vodRecorder && runtime.vodRecorder.state !== 'inactive') await stopRecorder(runtime.vodRecorder)
         runtimesRef.current.delete(id)
       }
       await Promise.all(startedIds.map((id) => window.syrudasNative!.stop(id)))
@@ -170,12 +177,18 @@ export function useNativeStreaming(
       const videoTracks = canvasStream.getVideoTracks()
       const programAudio = getProgramAudioStream()
       const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
+      const vodMimeType = ['audio/webm;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
 
       for (const group of groups) {
         patchSessionStatus(group.id, { state: 'starting', message: `Negotiating ${describeGroup(group)}` })
         const groupAudio = group.audioMix && resolveAudioMix ? resolveAudioMix(group.audioMix) : programAudio
         const audioTracks = groupAudio?.getAudioTracks() ?? []
         const groupStream = new MediaStream([...videoTracks, ...audioTracks])
+        // Second audio track: the clean VOD feed, published to Twitch as an
+        // Enhanced-RTMP multitrack stream. Enhanced Broadcasting sessions cannot
+        // carry it; recordings get it through the same session flag.
+        const vodTracks = vodActive && getVodAudioStream && !group.multitrack ? getVodAudioStream()?.getAudioTracks() ?? [] : []
+        const sessionVod = vodTracks.length > 0 && audioTracks.length > 0
         const started = await window.syrudasNative.start({
           resolution: group.settings.resolution,
           fps: group.settings.fps,
@@ -188,13 +201,20 @@ export function useNativeStreaming(
           rateControl: group.settings.rateControl,
           keyframeInterval: group.settings.keyframeInterval,
           streamCodec: group.settings.streamCodec === 'HEVC' ? 'hevc' : group.settings.streamCodec === 'AV1' ? 'av1' : 'h264',
+          nvencPreset: group.settings.nvencPreset,
+          tuning: group.settings.tuning,
+          multipass: group.settings.multipass,
+          bFrames: group.settings.bFrames,
+          profile: group.settings.profile,
           session: group.id,
+          vodTrack: sessionVod,
           ...(group.multitrack ? { multitrack: { tracks: group.multitrack } } : {}),
           destinations: group.destinations.map((destination) => ({
             id: destination.id,
             name: destination.name,
             serverUrl: destination.serverUrl,
             streamKey: keys[destination.id] ?? '',
+            vodTrack: sessionVod && /twitch\.tv/i.test(destination.serverUrl),
           })),
         })
         if (!started.ok) return rollback(started.error ?? 'The native encoder could not start')
@@ -205,7 +225,7 @@ export function useNativeStreaming(
             videoBitsPerSecond: Math.min(100_000_000, Math.max(24_000_000, group.settings.bitrate * 1_500_000)),
             audioBitsPerSecond: group.settings.audioBitrate * 1000,
           })
-          const runtime: SessionRuntime = { recorder, queue: Promise.resolve() }
+          const runtime: SessionRuntime = { recorder, vodRecorder: null, queue: Promise.resolve(), vodQueue: Promise.resolve() }
           recorder.ondataavailable = (event) => {
             if (!event.data.size || !window.syrudasNative) return
             runtime.queue = runtime.queue.then(async () => {
@@ -221,8 +241,27 @@ export function useNativeStreaming(
             patchSessionStatus(group.id, { state: 'error', message: 'The browser capture encoder stopped unexpectedly' })
             void window.syrudasNative?.stop(group.id)
           }
+          if (sessionVod) {
+            const vodRecorder = new MediaRecorder(new MediaStream(vodTracks), {
+              ...(vodMimeType ? { mimeType: vodMimeType } : {}),
+              audioBitsPerSecond: group.settings.audioBitrate * 1000,
+            })
+            vodRecorder.ondataavailable = (event) => {
+              if (!event.data.size || !window.syrudasNative) return
+              runtime.vodQueue = runtime.vodQueue.then(async () => {
+                const buffer = await event.data.arrayBuffer()
+                const result = await window.syrudasNative!.sendVodChunk(buffer, group.id)
+                if (!result.ok) throw new Error(result.error)
+              }).catch((error: unknown) => {
+                patchSessionStatus(group.id, { state: 'error', message: error instanceof Error ? error.message : 'VOD audio delivery failed' })
+                if (runtime.vodRecorder?.state === 'recording') runtime.vodRecorder.stop()
+              })
+            }
+            runtime.vodRecorder = vodRecorder
+          }
           runtimesRef.current.set(group.id, runtime)
           recorder.start(500)
+          runtime.vodRecorder?.start(500)
         } catch (error) {
           await window.syrudasNative.stop(group.id)
           return rollback(error instanceof Error ? error.message : 'Native capture could not start')
@@ -235,7 +274,7 @@ export function useNativeStreaming(
     } catch (error) {
       return rollback(error instanceof Error ? error.message : 'Native capture could not start')
     }
-  }, [beginSession, canvasRef, encoder, endSession, getProgramAudioStream, resolveAudioMix, patchSessionStatus, nativeInfo])
+  }, [beginSession, canvasRef, encoder, endSession, getProgramAudioStream, resolveAudioMix, patchSessionStatus, nativeInfo, getVodAudioStream, vodActive])
 
   const reconnectDestination = useCallback(async (id: string) => {
     if (!window.syrudasNative) return false
@@ -252,6 +291,7 @@ export function useNativeStreaming(
   useEffect(() => () => {
     for (const [id, runtime] of runtimesRef.current) {
       if (runtime.recorder && runtime.recorder.state !== 'inactive') runtime.recorder.stop()
+      if (runtime.vodRecorder && runtime.vodRecorder.state !== 'inactive') runtime.vodRecorder.stop()
       void window.syrudasNative?.stop(id)
     }
     runtimesRef.current.clear()

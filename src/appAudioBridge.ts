@@ -43,10 +43,15 @@ export function ensureAppAudioStream(id: string): MediaStream {
 }
 
 /** Feed one interleaved float32 stereo chunk (48 kHz) to a captured app. */
-export function pushAppAudioPcm(id: string, data: ArrayBuffer) {
+export function pushAppAudioPcm(id: string, data: ArrayBuffer | Uint8Array) {
   const entry = entries.get(id)
   if (!entry) return
-  const chunk = new Float32Array(data)
+  // Electron's structured clone delivers a Node Buffer as a Uint8Array, NOT an
+  // ArrayBuffer — `new Float32Array(uint8)` would copy byte VALUES (0–255)
+  // instead of reinterpreting the bytes, turning all audio into static.
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  const aligned = bytes.byteOffset % Float32Array.BYTES_PER_ELEMENT === 0 ? bytes : bytes.slice()
+  const chunk = new Float32Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / Float32Array.BYTES_PER_ELEMENT))
   if (entry.worklet) entry.worklet.port.postMessage(chunk, [chunk.buffer])
   else if (entry.pending.length < 200) entry.pending.push(chunk)
 }

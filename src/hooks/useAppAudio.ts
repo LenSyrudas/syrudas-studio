@@ -47,7 +47,7 @@ export function useAppAudio(sources: MediaSource[], updateSource: (id: string, p
     const startedMap = started.current
     const offPcm = bridge.onAppAudioPcm((packet) => {
       if (!startedMap.has(packet.id)) return
-      pushAppAudioPcm(packet.id, packet.data as ArrayBuffer)
+      pushAppAudioPcm(packet.id, packet.data)
     })
     const offStatus = bridge.onAppAudioStatus?.((status) => {
       if (!startedMap.has(status.id)) return

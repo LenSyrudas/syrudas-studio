@@ -90,7 +90,7 @@ export function multitrackLadder(settings: EncoderSettings): MultitrackTrack[] {
 }
 
 /** Fields that force a separate encode session when they differ. */
-const groupKey = (settings: EncoderSettings) => [settings.resolution, settings.fps, settings.bitrate, settings.audioBitrate, settings.videoEncoder, settings.streamCodec ?? 'H.264'].join('|')
+const groupKey = (settings: EncoderSettings) => [settings.resolution, settings.fps, settings.bitrate, settings.audioBitrate, settings.videoEncoder, settings.streamCodec ?? 'H.264', settings.nvencPreset ?? '', settings.tuning ?? '', settings.multipass ?? '', settings.bFrames ?? '', settings.profile ?? ''].join('|')
 const mixKey = (mix?: AudioMixConfig) => mix ? audioMixId(mix) : ''
 
 /**

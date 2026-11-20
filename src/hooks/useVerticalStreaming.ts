@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { toast } from 'sonner'
-import type { Destination } from '../types/studio'
+import type { Destination, EncoderSettings } from '../types/studio'
 import type { NativeDestination, NativeStatus } from '../types/native'
 import { finishNativeCapture } from '../lib/nativeShutdown'
 import { getPlatformProfile } from '../platformProfiles'
 import type { VerticalResolution } from './useVerticalStudio'
 
 const initialStatus: NativeStatus = { state: 'idle', message: 'Vertical encoder available' }
+
+/** Independent encoder settings for the vertical canvas. */
+export interface VerticalEncoderConfig {
+  videoEncoder: EncoderSettings['videoEncoder']
+  qualityPreset: EncoderSettings['qualityPreset']
+}
 
 /**
  * Independent hardware encode of the portrait canvas — the Aitum Vertical
@@ -18,6 +24,7 @@ export function useVerticalStreaming(
   resolution: VerticalResolution,
   fps: 30 | 60,
   getProgramAudioStream: () => MediaStream | null,
+  encoderConfig: VerticalEncoderConfig = { videoEncoder: 'auto', qualityPreset: 'balanced' },
 ) {
   const [status, setStatus] = useState<NativeStatus>(initialStatus)
   const recorderRef = useRef<MediaRecorder | null>(null)
@@ -109,8 +116,8 @@ export function useVerticalStreaming(
       audioBitrate: targetAudio,
       hasAudio: Boolean(getProgramAudioStream()?.getAudioTracks().length),
       autoReconnect,
-      videoEncoder: 'auto',
-      qualityPreset: 'balanced',
+      videoEncoder: encoderConfig.videoEncoder,
+      qualityPreset: encoderConfig.qualityPreset,
       rateControl: 'CBR',
       keyframeInterval: 2,
       destinations: nativeDestinations,
@@ -161,7 +168,7 @@ export function useVerticalStreaming(
       toast.error(error instanceof Error ? error.message : 'Vertical capture could not start')
       return false
     }
-  }, [canvasRef, fps, getProgramAudioStream, resolution])
+  }, [canvasRef, encoderConfig, fps, getProgramAudioStream, resolution])
 
   const reconnectVerticalDestination = useCallback(async (id: string) => {
     if (!window.syrudasNative) return false

@@ -5,6 +5,8 @@ export interface NativeDestination {
   name: string
   serverUrl: string
   streamKey: string
+  /** Publish the session's second audio track (clean VOD feed) to this destination — Twitch only. */
+  vodTrack?: boolean
 }
 
 export type NativeEncoderId = 'auto' | 'nvenc' | 'amf' | 'qsv'
@@ -68,6 +70,18 @@ export interface NativeEncoderConfig {
   multitrack?: { tracks: Array<{ width: number; height: number; fps: number; bitrate: number }> }
   /** Stream video codec for this session; defaults to 'h264'. 'hevc'/'av1' require the selected encoder to have probed capable. */
   streamCodec?: 'h264' | 'hevc' | 'av1'
+  /** NVENC encode preset; undefined follows the quality preset (p7/p5/p3). */
+  nvencPreset?: 'p1' | 'p2' | 'p3' | 'p4' | 'p5' | 'p6' | 'p7'
+  /** NVENC tuning: high quality, low latency, or ultra low latency. */
+  tuning?: 'hq' | 'll' | 'ull'
+  /** NVENC multipass rate control (two-pass = better quality per bit). */
+  multipass?: 'disabled' | 'qres' | 'fullres'
+  /** B-frames (0–4); NVENC/QSV/AMF. */
+  bFrames?: number
+  /** H.264/HEVC profile for the stream encode. */
+  profile?: 'baseline' | 'main' | 'high'
+  /** Carry a second audio track (clean VOD feed) on the session — the renderer feeds it via sendVodChunk. */
+  vodTrack?: boolean
 }
 
 export interface RecordingSettings extends EncoderSettings {
@@ -148,6 +162,7 @@ interface SyrudasNativeBridge {
   getInfo: () => Promise<NativeInfo>
   start: (config: NativeEncoderConfig) => Promise<NativeResult>
   sendChunk: (chunk: ArrayBuffer, session?: string) => Promise<NativeResult>
+  sendVodChunk: (chunk: ArrayBuffer, session?: string) => Promise<NativeResult>
   stop: (session?: string) => Promise<NativeResult>
   reconnectDestination: (id: string, session?: string) => Promise<NativeResult>
   startVertical: (config: NativeEncoderConfig) => Promise<NativeResult>
@@ -158,6 +173,7 @@ interface SyrudasNativeBridge {
   chooseRecordingFile: (format: RecordingFormat) => Promise<RecordingSelection>
   startRecording: (config: NativeRecordingConfig) => Promise<NativeResult>
   sendRecordingChunk: (chunk: ArrayBuffer) => Promise<NativeResult>
+  sendRecordingVodChunk: (chunk: ArrayBuffer) => Promise<NativeResult>
   stopRecording: () => Promise<NativeResult>
   revealRecording: (path?: string) => Promise<NativeResult>
   saveReplay: (chunk: ArrayBuffer, durationSeconds: number) => Promise<NativeResult & { path?: string }>
@@ -226,8 +242,8 @@ export interface AppAudioStatus {
 
 export interface AppAudioPcm {
   id: string
-  /** Interleaved float32 stereo PCM at 48 kHz. */
-  data: ArrayBuffer
+  /** Interleaved float32 stereo PCM at 48 kHz (arrives as Uint8Array over IPC). */
+  data: ArrayBuffer | Uint8Array
 }
 
 export interface VirtualCameraStatus {

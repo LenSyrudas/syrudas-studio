@@ -83,7 +83,8 @@ test('multitrack arguments encode every ladder rung in one process with stream-p
   assert.equal(args[args.indexOf('-b:v:1') + 1], '3.6M')
   assert.equal(args[args.indexOf('-r:v:2') + 1], '30')
   assert.equal(args[args.indexOf('-g:0') + 1], '120')
-  assert.equal(args[args.indexOf('-flvflags') + 1], 'multitrack')
+  // Upstream FFmpeg 8.0+ writes multitrack FLV automatically — no muxer flag.
+  assert.ok(!args.includes('-flvflags'))
   assert.ok(args.includes('-map') && args.includes('0:a:0?'))
 })
 

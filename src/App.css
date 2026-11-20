@@ -167,6 +167,12 @@
 .selection-box.is-locked { border-color: #e7ba67; }
 .selection-label { position: absolute; left: -1px; top: -20px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 5px; color: #17200f; background: var(--lime); font-family: 'DM Mono', monospace; font-size: 8px; }
 .resize-handle { position: absolute; right: -5px; bottom: -5px; width: 10px; height: 10px; background: var(--lime); border: 2px solid #17200f; pointer-events: auto; cursor: nwse-resize; }
+.resize-handle.edge-n, .resize-handle.edge-s { left: 50%; width: 26px; height: 6px; transform: translateX(-50%); cursor: ns-resize; }
+.resize-handle.edge-n { top: -4px; }
+.resize-handle.edge-s { bottom: -4px; }
+.resize-handle.edge-e, .resize-handle.edge-w { top: 50%; width: 6px; height: 26px; transform: translateY(-50%); cursor: ew-resize; }
+.resize-handle.edge-e { right: -4px; bottom: auto; }
+.resize-handle.edge-w { left: -4px; }
 .safe-area { position: absolute; inset: 5%; border: 1px dashed rgba(217,255,99,.48); pointer-events: none; }
 .safe-area::before { content: ''; position: absolute; inset: 5%; border: 1px dashed rgba(240,243,237,.24); }
 .safe-area span { position: absolute; top: -18px; left: 0; color: rgba(217,255,99,.65); font-family: 'DM Mono', monospace; font-size: 8px; }
@@ -186,6 +192,7 @@
 .channel-title > svg { color: #879388; }
 .channel-title div { min-width: 0; display: flex; flex-direction: column; }
 .channel-title b { font-size: 10px; font-weight: 600; }
+.channel-rename { font-size: 10px; font-weight: 600; background: #141a15; color: #e6f04a; border: 1px solid rgba(230, 240, 74, 0.45); border-radius: 4px; padding: 1px 5px; width: 100%; outline: none; }
 .channel-title span { color: #748076; font-size: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meter { height: 4px; margin: 10px 0 8px; overflow: hidden; border-radius: 3px; background: #293129; }
 .meter i { display: block; width: 100%; height: 100%; transform-origin: left; background: linear-gradient(90deg, #89b957 0%, #d9ff63 75%, #ffc361 92%, #ff6d5e 100%); transition: transform 70ms linear; }

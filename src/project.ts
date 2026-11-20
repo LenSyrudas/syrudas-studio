@@ -26,8 +26,16 @@ const validateAudioOverride = (raw: unknown): DestinationAudioOverride | undefin
   return Object.keys(override).length ? override : undefined
 }
 
-const validatePresets = (raw: unknown): OutputPreset[] => {
-  if (!Array.isArray(raw)) return []
+/** Advanced GPU encode fields — optional; invalid values are dropped rather than blocking the load. */
+const validateAdvancedEncoder = (raw: Record<string, unknown>): Partial<EncoderSettings> => ({
+  ...(['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].includes(String(raw.nvencPreset)) ? { nvencPreset: raw.nvencPreset as EncoderSettings['nvencPreset'] } : {}),
+  ...(['hq', 'll', 'ull'].includes(String(raw.tuning)) ? { tuning: raw.tuning as EncoderSettings['tuning'] } : {}),
+  ...(['disabled', 'qres', 'fullres'].includes(String(raw.multipass)) ? { multipass: raw.multipass as EncoderSettings['multipass'] } : {}),
+  ...(Number.isInteger(Number(raw.bFrames)) && Number(raw.bFrames) >= 0 && Number(raw.bFrames) <= 4 ? { bFrames: Number(raw.bFrames) } : {}),
+  ...(['baseline', 'main', 'high'].includes(String(raw.profile)) ? { profile: raw.profile as EncoderSettings['profile'] } : {}),
+})
+
+const validatePresets = (raw: unknown): OutputPreset[] => {  if (!Array.isArray(raw)) return []
   return raw.slice(0, 12).flatMap((entry, index): OutputPreset[] => {
     if (!entry || typeof entry !== 'object') return []
     const preset = entry as Record<string, unknown>
@@ -39,6 +47,7 @@ const validatePresets = (raw: unknown): OutputPreset[] => {
       rateControl: 'CBR',
       videoEncoder: normalizeHardwareEncoder(rawEncoder.videoEncoder),
       qualityPreset: ['quality', 'balanced', 'low-latency'].includes(String(rawEncoder.qualityPreset)) ? rawEncoder.qualityPreset as EncoderSettings['qualityPreset'] : 'balanced',
+      ...validateAdvancedEncoder(rawEncoder),
     }
     const destinations = Array.isArray(preset.destinations) ? preset.destinations.slice(0, 16).flatMap((rawDestination): OutputPreset['destinations'] => {
       const item = (rawDestination ?? {}) as Record<string, unknown>
@@ -62,7 +71,7 @@ export interface ProjectSnapshot {
   activeSceneId: string
   encoder: EncoderSettings
   destinations: Destination[]
-  audio: Array<Pick<MediaSource, 'id' | 'volume' | 'muted' | 'monitor' | 'mixMain' | 'mixVertical' | 'filters'>>
+  audio: Array<Pick<MediaSource, 'id' | 'volume' | 'muted' | 'monitor' | 'mixMain' | 'mixVertical' | 'mixVod' | 'filters'>>
   verticalScenes?: Scene[]
   verticalActiveSceneId?: string
   rules?: StudioRule[]
@@ -149,6 +158,7 @@ export function validateProject(raw: unknown): ProjectSnapshot {
     rateControl: 'CBR',
     videoEncoder: normalizeHardwareEncoder(rawEncoder.videoEncoder),
     qualityPreset: ['quality', 'balanced', 'low-latency'].includes(String(rawEncoder.qualityPreset)) ? rawEncoder.qualityPreset as EncoderSettings['qualityPreset'] : 'balanced',
+    ...validateAdvancedEncoder(rawEncoder),
   }
   const destinations = Array.isArray(value.destinations) ? value.destinations.slice(0, 16).map((raw, index) => {
     const item = (raw ?? {}) as Record<string, unknown>
@@ -163,7 +173,7 @@ export function validateProject(raw: unknown): ProjectSnapshot {
   const audio = Array.isArray(value.audio) ? value.audio.slice(0, 32).map((raw) => {
     const item = (raw ?? {}) as Record<string, unknown>
     const filters = (item.filters ?? {}) as Record<string, unknown>
-    return { id: text(item.id, '', 100), volume: finite(item.volume, 72, 0, 100), muted: item.muted === true, monitor: item.monitor === true, mixMain: item.mixMain !== false, mixVertical: item.mixVertical !== false, filters: {
+    return { id: text(item.id, '', 100), volume: finite(item.volume, 72, 0, 100), muted: item.muted === true, monitor: item.monitor === true, mixMain: item.mixMain !== false, mixVertical: item.mixVertical !== false, mixVod: item.mixVod !== false, filters: {
       noiseSuppression: filters.noiseSuppression !== false, echoCancellation: filters.echoCancellation !== false, autoGainControl: filters.autoGainControl !== false,
       gateEnabled: filters.gateEnabled === true, gateThreshold: finite(filters.gateThreshold, -45, -80, 0), compressorEnabled: filters.compressorEnabled !== false,
       compressorThreshold: finite(filters.compressorThreshold, -18, -60, 0), compressorRatio: finite(filters.compressorRatio, 3, 1, 20), eqLow: finite(filters.eqLow, 0, -12, 12), eqMid: finite(filters.eqMid, 0, -12, 12), eqHigh: finite(filters.eqHigh, 0, -12, 12), limiterEnabled: filters.limiterEnabled !== false,

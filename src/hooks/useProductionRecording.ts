@@ -14,6 +14,8 @@ export function useProductionRecording(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   encoder: EncoderSettings,
   getProgramAudioStream: () => MediaStream | null,
+  getVodAudioStream?: () => MediaStream | null,
+  vodActive?: boolean,
 ) {
   const [settings, setSettings] = useState<RecordingSettings>(() => {
     try {
@@ -32,6 +34,9 @@ export function useProductionRecording(
   const [replayBytesUsed, setReplayBytesUsed] = useState(0)
   const [replaySaving, setReplaySaving] = useState(false)
   const recorderRef = useRef<ProgramRecorder | null>(null)
+  const vodRecorderRef = useRef<MediaRecorder | null>(null)
+  const vodQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const recordingVodRef = useRef<MediaStream | null>(null)
   const replayRecorderRef = useRef<ProgramRecorder | null>(null)
   const queueRef = useRef<Promise<void>>(Promise.resolve())
   const chunksRef = useRef<Blob[]>([])
@@ -81,8 +86,19 @@ export function useProductionRecording(
       const type = recorderRef.current?.recorder.mimeType || 'video/webm'
       await recorderRef.current?.stop()
       recorderRef.current = null
+      if (vodRecorderRef.current && vodRecorderRef.current.state !== 'inactive') {
+        await new Promise<void>((resolve) => {
+          const recorder = vodRecorderRef.current!
+          const finish = () => resolve()
+          const timeout = window.setTimeout(finish, 3000)
+          recorder.addEventListener('stop', () => { clearTimeout(timeout); finish() }, { once: true })
+          try { recorder.stop() } catch { clearTimeout(timeout); finish() }
+        })
+      }
+      vodRecorderRef.current = null
+      recordingVodRef.current = null
       if (window.syrudasNative) {
-        const result = await finishNativeCapture(queueRef.current, () => window.syrudasNative!.stopRecording())
+        const result = await finishNativeCapture(Promise.all([queueRef.current, vodQueueRef.current]), () => window.syrudasNative!.stopRecording())
         if (result.recording) {
           setStatus({ ...result.recording, state: result.recording.state === 'connecting' ? 'starting' : result.recording.state, message: result.recording.state === 'error' ? result.error : result.recording.message })
           addFinishedRecording(result.recording)
@@ -129,12 +145,15 @@ export function useProductionRecording(
         ...recordingSettings,
         format, recordingToken: token, autoReconnect: false,
         hasAudio: Boolean(getProgramAudioStream()?.getAudioTracks().length),
+        // Second audio track: the clean VOD feed lands in the recording file.
+        vodTrack: Boolean(vodActive && getVodAudioStream?.()?.getAudioTracks().length && getProgramAudioStream()?.getAudioTracks().length),
       })
       if (!started.ok) {
         setStatus({ ...idleStatus, state: 'error', message: started.error })
         toast.error(started.error)
         return false
       }
+      recordingVodRef.current = vodActive && getVodAudioStream ? getVodAudioStream() : null
     } else if (typeof MediaRecorder === 'undefined') {
       toast.error('This browser does not support local recording')
       return false
@@ -161,6 +180,26 @@ export function useProductionRecording(
       })
       recorderRef.current = program
       program.recorder.start(500)
+      // VOD track recorder: audio-only webm to the native session's pipe:3.
+      const vodStream = window.syrudasNative ? recordingVodRef.current : null
+      const vodTracks = vodStream?.getAudioTracks() ?? []
+      if (vodTracks.length) {
+        vodQueueRef.current = Promise.resolve()
+        const vodMimeType = ['audio/webm;codecs=opus', 'audio/webm'].find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
+        const vodRecorder = new MediaRecorder(new MediaStream(vodTracks), {
+          ...(vodMimeType ? { mimeType: vodMimeType } : {}),
+          audioBitsPerSecond: settings.audioBitrate * 1000,
+        })
+        vodRecorder.ondataavailable = (event) => {
+          if (!event.data.size || !window.syrudasNative) return
+          vodQueueRef.current = vodQueueRef.current.then(async () => {
+            const result = await window.syrudasNative!.sendRecordingVodChunk(await event.data.arrayBuffer())
+            if (!result.ok) throw new Error(result.error)
+          }).catch(() => vodRecorderRef.current?.stop())
+        }
+        vodRecorderRef.current = vodRecorder
+        vodRecorder.start(500)
+      }
       setRecordingElapsed(0)
       if (!window.syrudasNative) setStatus({ ...idleStatus, state: 'live', format: 'mkv', message: 'Browser recording in progress' })
       setActiveCodec(window.syrudasNative ? 'Hardware H.264' : 'WebM')
@@ -168,12 +207,14 @@ export function useProductionRecording(
       return true
     } catch (error) {
       recorderRef.current = null
+      vodRecorderRef.current = null
+      recordingVodRef.current = null
       if (window.syrudasNative) await window.syrudasNative.stopRecording()
       setStatus({ ...idleStatus, state: 'error', message: error instanceof Error ? error.message : 'Recording could not start' })
       toast.error(error instanceof Error ? error.message : 'Recording could not start')
       return false
     }
-  }, [canvasRef, getProgramAudioStream, settings])
+  }, [canvasRef, getProgramAudioStream, getVodAudioStream, vodActive, settings])
 
   const stopReplayBuffer = useCallback(async () => {
     await replayRecorderRef.current?.stop()
