@@ -48,7 +48,7 @@ export interface NativeInfo {
   version: string
   recommended: Exclude<NativeEncoderId, 'auto'> | null
   encoders: NativeEncoderCapability[]
-  /** The FFmpeg binary supports Enhanced-RTMP multitrack (FFmpeg 7.1+) — needed for Twitch Enhanced Broadcasting. */
+  /** The FFmpeg binary supports Enhanced-RTMP multitrack (FFmpeg 8.0+) — needed for Twitch Enhanced Broadcasting. */
   multitrack?: boolean
 }
 

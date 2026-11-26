@@ -5,9 +5,10 @@ import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import ffmpegStatic from 'ffmpeg-static'
 import { NativeEncoder, resolveFfmpegExecutable } from './encoder.mjs'
 import { probeEncoders } from './encoders.mjs'
+
+const ffmpegStatic = resolveFfmpegExecutable()
 
 const exec = promisify(execFile)
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -34,7 +35,7 @@ async function feedRealtime(encoder, write, args, seconds = 3) {
 const probeStreams = async (file) => {
   const { stdout } = await exec(ffmpegStatic.replace(/ffmpeg(\.exe)?$/, 'ffprobe$1'), ['-v', 'error', '-show_entries', 'stream=index,codec_type,codec_name', '-of', 'json', file]).catch(() => ({ stdout: '' }))
   if (stdout) return JSON.parse(stdout).streams
-  // ffmpeg-static ships ffmpeg only; fall back to ffmpeg's own stream listing.
+  // The bundled binary ships ffmpeg only; fall back to ffmpeg's own stream listing.
   // Only the "Input #0" block describes the file — the null-muxer output side
   // re-lists wrapped streams and would double the count.
   const { stderr } = await exec(ffmpegStatic, ['-hide_banner', '-i', file, '-f', 'null', '-']).catch((error) => error)

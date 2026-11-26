@@ -91,7 +91,7 @@ The **Sources** tab lists every connected input. Each audio source has:
 4. Press **Multistream**. Preflight validates everything first and tells you exactly what to fix.
 5. Each destination runs independently: a slow or dropped platform never drags down the others, and reconnects happen automatically (2 s → 30 s backoff). Health is shown per destination.
 
-**Twitch Enhanced Broadcasting:** an optional toggle on the Twitch destination publishes a quality ladder (source + 720p + 480p) over one Enhanced-RTMP connection. Requires FFmpeg 7.1+ via the `SYRUDAS_FFMPEG_PATH` environment variable and a Twitch account where Enhanced Broadcasting is enabled.
+**Twitch Enhanced Broadcasting:** an optional toggle on the Twitch destination publishes a quality ladder (source + 720p + 480p) over one Enhanced-RTMP connection. Works out of the box with the bundled FFmpeg (8.0+ required; the bundled 9.1 qualifies). Requires a Twitch account where Enhanced Broadcasting is enabled.
 
 **Output presets:** Outputs → *Save current* stores your whole output setup under a name for one-click switching between setups.
 
@@ -210,6 +210,6 @@ The token rotates every start and is never persisted.
 | YouTube chat won't connect | Token expired — generate a fresh OAuth token with `youtube.readonly` |
 | Follower alerts error 401/403 | Token needs `moderator:read:followers` and must belong to the broadcaster account |
 | Game capture shows nothing | Run the game first; for exclusive-fullscreen games use "any fullscreen" mode |
-| Twitch Enhanced Broadcasting unavailable | Set `SYRUDAS_FFMPEG_PATH` to an FFmpeg 7.1+ build before launching |
+| Twitch Enhanced Broadcasting unavailable | Works with the bundled FFmpeg out of the box — hover the toggle for the exact blocker; if you set `SYRUDAS_FFMPEG_PATH`, make sure it points to FFmpeg 8.0+ |
 | Recording corrupted after crash | Use MKV format — it survives process termination |
 | OBS import layer in wrong place | Import assumes a 1920×1080 canvas; adjust scale after import |

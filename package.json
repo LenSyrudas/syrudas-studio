@@ -59,7 +59,6 @@
     "cmdk": "^1.1.1",
     "date-fns": "^4.1.0",
     "embla-carousel-react": "^8.6.0",
-    "ffmpeg-static": "^5.3.0",
     "input-otp": "^1.4.2",
     "koffi": "^3.3.8",
     "lucide-react": "^0.562.0",
@@ -131,7 +130,6 @@
       "package.json"
     ],
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**/*",
       "native/bin/ffmpeg.exe",
       "native/gamecap/runtime/**/*",
       "native/appaudio/bin/syrudas-appaudio.exe"

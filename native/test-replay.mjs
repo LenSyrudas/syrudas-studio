@@ -3,10 +3,10 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import ffmpegStatic from 'ffmpeg-static'
 import { saveWebmReplay } from './replay.mjs'
+import { resolveFfmpegExecutable } from './encoder.mjs'
 
-const executable = ffmpegStatic
+const executable = resolveFfmpegExecutable()
 const temporary = await mkdtemp(path.join(tmpdir(), 'emit-replay-test-'))
 
 function run(args) {

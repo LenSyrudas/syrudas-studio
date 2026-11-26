@@ -7,8 +7,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
-import ffmpegStatic from 'ffmpeg-static'
-import { NativeEncoder } from './encoder.mjs'
+import { NativeEncoder, resolveFfmpegExecutable } from './encoder.mjs'
+
+const ffmpegStatic = resolveFfmpegExecutable()
+
+// FFmpeg 9.x emits a benign notice when the null-muxer re-encode drops
+// container DURATION metadata; it is not a decode defect.
+const decodeDefects = (stderr) => stderr.split(/\r?\n/).filter((line) => line.trim() && !line.includes("Discarding stream metadata 'DURATION'")).join('\n').trim()
 
 const exec = promisify(execFile)
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -161,7 +166,7 @@ try {
     const { stderr: probe } = await exec(ffmpegStatic, ['-hide_banner', '-i', file, '-f', 'null', '-'])
     assert.ok(probe.includes('Video: h264') && probe.includes('Audio: aac'), `Unexpected recovered codecs: ${probe}`)
     const { stderr: warnings } = await exec(ffmpegStatic, ['-hide_banner', '-loglevel', 'warning', '-xerror', '-i', file, '-f', 'null', '-'])
-    assert.equal(warnings.trim(), '', `Recovered output decode failed: ${warnings}`)
+    assert.equal(decodeDefects(warnings), '', `Recovered output decode failed: ${warnings}`)
     decoded.push({ file: path.basename(file), bytes: info.size, cleanDecode: true })
   }
   assert.equal(JSON.stringify(statuses).includes('integration-key'), false, 'RTMP key leaked into health telemetry')

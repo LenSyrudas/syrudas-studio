@@ -5,8 +5,13 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import ffmpegStatic from 'ffmpeg-static'
-import { NativeEncoder } from './encoder.mjs'
+import { NativeEncoder, resolveFfmpegExecutable } from './encoder.mjs'
+
+const ffmpegStatic = resolveFfmpegExecutable()
+
+// FFmpeg 9.x emits a benign notice when the null-muxer re-encode drops
+// container DURATION metadata; it is not a decode defect.
+const decodeDefects = (stderr) => stderr.split(/\r?\n/).filter((line) => line.trim() && !line.includes("Discarding stream metadata 'DURATION'")).join('\n').trim()
 
 const exec = promisify(execFile)
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -95,7 +100,7 @@ try {
     const { stderr } = await exec(ffmpegStatic, ['-hide_banner', '-i', file, '-f', 'null', '-'])
     assert.ok(stderr.includes('Video: h264') && stderr.includes('Audio: aac'), `Unexpected codecs in ${file}: ${stderr}`)
     const { stderr: decodeWarnings } = await exec(ffmpegStatic, ['-hide_banner', '-loglevel', 'warning', '-xerror', '-i', file, '-f', 'null', '-'])
-    assert.equal(decodeWarnings.trim(), '', `Decode validation failed for ${file}: ${decodeWarnings}`)
+    assert.equal(decodeDefects(decodeWarnings), '', `Decode validation failed for ${file}: ${decodeWarnings}`)
     outputs.push({ file: path.basename(file), bytes: info.size, video: 'h264', audio: 'aac', cleanDecode: true })
   }
   const liveStatus = statuses.find((status) => status.state === 'live')
@@ -116,7 +121,7 @@ try {
   const { stderr: silentProbe } = await exec(ffmpegStatic, ['-hide_banner', '-i', outputSilent, '-f', 'null', '-'])
   assert.ok(silentProbe.includes('Video: h264') && !silentProbe.includes('Audio:'), silentProbe)
   const { stderr: silentWarnings } = await exec(ffmpegStatic, ['-hide_banner', '-loglevel', 'warning', '-xerror', '-i', outputSilent, '-f', 'null', '-'])
-  assert.equal(silentWarnings.trim(), '')
+  assert.equal(decodeDefects(silentWarnings), '')
 
   const unavailable = capabilities.encoders.find((item) => !item.available)
   if (unavailable) {
@@ -147,7 +152,7 @@ try {
     const { stderr: hevcProbe } = await exec(ffmpegStatic, ['-hide_banner', '-i', hevcOutput, '-f', 'null', '-'])
     assert.ok(hevcProbe.includes('Video: hevc'), `Expected HEVC in ${hevcOutput}: ${hevcProbe}`)
     const { stderr: hevcWarnings } = await exec(ffmpegStatic, ['-hide_banner', '-loglevel', 'warning', '-xerror', '-i', hevcOutput, '-f', 'null', '-'])
-    assert.equal(hevcWarnings.trim(), '', `HEVC decode validation failed: ${hevcWarnings}`)
+    assert.equal(decodeDefects(hevcWarnings), '', `HEVC decode validation failed: ${hevcWarnings}`)
     assert.ok(hevcStatuses.some((status) => status.streamCodec === 'HEVC'), 'HEVC session never reported its codec')
     hevcEncode = { bytes: (await stat(hevcOutput)).size, video: 'hevc', cleanDecode: true }
   }

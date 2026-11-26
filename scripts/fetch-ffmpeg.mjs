@@ -1,8 +1,7 @@
 // Fetches the bundled FFmpeg (gyan.dev release-essentials, currently 9.1) into
 // native/bin/ffmpeg.exe. The binary is gitignored (~100 MB); run this after a
 // fresh clone and before packaging. Multitrack FLV (Twitch Enhanced
-// Broadcasting + VOD audio track) needs FFmpeg 8.0+; ffmpeg-static's 6.1.1
-// remains as the fallback in resolveFfmpegExecutable().
+// Broadcasting + VOD audio track) needs FFmpeg 8.0+.
 import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync } from 'node:fs'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'

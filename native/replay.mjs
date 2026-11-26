@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { copyFile, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import ffmpegStatic from 'ffmpeg-static'
+import { resolveFfmpegExecutable } from './encoder.mjs'
 
 function runFfmpeg(executable, args) {
   return new Promise((resolve, reject) => {
@@ -22,8 +22,7 @@ function runFfmpeg(executable, args) {
 }
 
 export async function saveWebmReplay({ data, destination, durationSeconds, tempRoot }) {
-  const executable = ffmpegStatic?.replace('app.asar', 'app.asar.unpacked')
-  if (!executable) throw new Error('The bundled FFmpeg binary is unavailable')
+  const executable = resolveFfmpegExecutable()
   const duration = Math.max(5, Math.min(300, Math.round(Number(durationSeconds) || 30)))
   const temporary = await mkdtemp(path.join(tempRoot, 'emit-replay-'))
   try {

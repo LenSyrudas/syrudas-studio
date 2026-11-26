@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import ffmpegStatic from 'ffmpeg-static'
 import { multitrackArguments, probeEncoders, selectEncoder, videoArguments } from './encoders.mjs'
 import { DestinationOutputManager } from './outputs.mjs'
 import { writeToChildStdin, writeToStream } from './stream-write.mjs'
@@ -14,15 +13,14 @@ const activeStates = new Set(['starting', 'live', 'stopping'])
 /**
  * Resolve the FFmpeg executable: SYRUDAS_FFMPEG_PATH lets advanced users point
  * at another build; otherwise the bundled FFmpeg (native/bin, 9.x — multitrack
- * FLV for Twitch Enhanced Broadcasting and VOD tracks needs 8.0+); the legacy
- * ffmpeg-static copy is the last resort.
+ * FLV for Twitch Enhanced Broadcasting and VOD tracks needs 8.0+).
  */
 export function resolveFfmpegExecutable() {
   const override = String(process.env.SYRUDAS_FFMPEG_PATH ?? '').trim()
   if (override && existsSync(override)) return override
   const bundled = path.join(fileURLToPath(new URL('.', import.meta.url)), 'bin', 'ffmpeg.exe').replace('app.asar', 'app.asar.unpacked')
   if (existsSync(bundled)) return bundled
-  return ffmpegStatic?.replace('app.asar', 'app.asar.unpacked')
+  throw new Error('The bundled FFmpeg binary is missing. Reinstall Syrudas or set SYRUDAS_FFMPEG_PATH to an FFmpeg 8.0+ executable.')
 }
 
 /** Supported output resolutions in landscape and portrait (Aitum-style vertical track). */

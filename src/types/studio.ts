@@ -174,8 +174,9 @@ export interface Destination {
   /**
    * Twitch Enhanced Broadcasting (optional, Twitch destinations only): the
    * session encodes a quality ladder and publishes it as one Enhanced-RTMP
-   * multitrack connection. Requires an FFmpeg 7.1+ binary (see SYRUDAS_FFMPEG_PATH)
-   * and a Twitch account where Enhanced Broadcasting is available.
+   * multitrack connection. Requires an FFmpeg 8.0+ binary (the bundled build
+   * qualifies; see SYRUDAS_FFMPEG_PATH for overrides) and a Twitch account
+   * where Enhanced Broadcasting is available.
    */
   enhancedBroadcasting?: boolean
 }
