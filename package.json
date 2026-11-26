@@ -139,7 +139,8 @@
     "extraResources": [
       "CREDITS.md",
       "LICENSE",
-      "README.md"
+      "README.md",
+      "THIRD-PARTY-NOTICES.md"
     ],
     "win": {
       "icon": "build/icon.ico",
