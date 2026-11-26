@@ -212,7 +212,7 @@ Scenes, encoder preferences, output endpoints, extensions, and recent recovery s
 
 The portable executable is not code-signed, so Windows may show Smart App Control or SmartScreen warnings. It has no automatic updater. Current limitations also include Windows-only native packaging, no OBS binary-plugin compatibility, and no complete OBS/Streamlabs feature-parity claim.
 
-The bundled FFmpeg build and its included libraries are subject to their license texts, including GNU GPL version 3. Review `CREDITS.md` and the bundled licenses before redistribution. Public distribution requires appropriate GPL source/offer compliance; no project license is selected by this README.
+The bundled FFmpeg build and its included libraries are subject to their license texts, including GNU GPL version 3. Review `CREDITS.md` and the bundled licenses before redistribution. Public distribution requires appropriate GPL source/offer compliance. Syrudas itself is proprietary; see `LICENSE`.
 
 ## Structure
 
