@@ -3,6 +3,8 @@
   "private": true,
   "version": "1.11.0",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
+  "author": "Len Syrudas",
+  "license": "MIT",
   "type": "module",
   "main": "native/main.mjs",
   "scripts": {
@@ -136,6 +138,7 @@
     ],
     "extraResources": [
       "CREDITS.md",
+      "LICENSE",
       "README.md"
     ],
     "win": {
