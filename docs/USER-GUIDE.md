@@ -212,4 +212,5 @@ The token rotates every start and is never persisted.
 | Game capture shows nothing | Run the game first; for exclusive-fullscreen games use "any fullscreen" mode |
 | Twitch Enhanced Broadcasting unavailable | Works with the bundled FFmpeg out of the box — hover the toggle for the exact blocker; if you set `SYRUDAS_FFMPEG_PATH`, make sure it points to FFmpeg 8.0+ |
 | Recording corrupted after crash | Use MKV format — it survives process termination |
+| Recorded or streamed audio is static/noise | Update to 1.11.1+ — a mixer bug turned audio into noise on PCs whose Windows audio device runs at 44.1/96 kHz instead of 48 kHz |
 | OBS import layer in wrong place | Import assumes a 1920×1080 canvas; adjust scale after import |
