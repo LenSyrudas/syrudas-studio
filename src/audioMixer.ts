@@ -59,7 +59,11 @@ export class AudioMixerEngine {
 
   private ensureContext() {
     if (!this.context) {
-      this.context = new AudioContext({ latencyHint: 'interactive' })
+      // Pin 48 kHz like the app-audio bridge: a context left at the device
+      // default (44.1k/96k gaming headsets, DACs) runs its render thread at a
+      // different rate than the 48 kHz capture worklets feeding it, and the
+      // cross-rate FIFO starves/overflows into constant scrambled noise.
+      this.context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
       this.mix = this.context.createMediaStreamDestination()
       // Second summing bus for the vertical (9:16) track's independent encoder.
       this.verticalMix = this.context.createMediaStreamDestination()
