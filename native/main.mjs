@@ -110,6 +110,10 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       devTools: !app.isPackaged,
+      // Recording/streaming must keep rendering while the user plays
+      // fullscreen — otherwise Chromium throttles rAF on the occluded window
+      // and the program canvas only repaints a few times per second.
+      backgroundThrottling: false,
     },
   })
   mainWindow.once('ready-to-show', () => mainWindow.show())
@@ -136,6 +140,13 @@ try {
     if (fs.readdirSync(legacyUserData).length === 0) fs.rmdirSync(legacyUserData)
   }
 } catch (error) { console.warn('Legacy profile migration skipped:', error instanceof Error ? error.message : error) }
+
+// Keep the renderer at full speed while the user plays a game fullscreen on
+// top of Syrudas: otherwise Chromium marks the covered window occluded and
+// throttles rAF/compositing, so the program canvas stops repainting and
+// canvas.captureStream() emits duplicate frames (choppy recordings).
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
 
 const singleInstance = app.requestSingleInstanceLock()
 if (!singleInstance) app.quit()
