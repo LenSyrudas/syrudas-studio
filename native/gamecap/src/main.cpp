@@ -348,9 +348,11 @@ public:
         obs_reset_audio(&aai);
         logJson("audio");
 
-        // Half the compositor rate (30fps at 60fps output) — the pipe + IPC
-        // path would otherwise carry ~190MB/s of 1080p NV12 for no visible gain.
-        obs_add_raw_video_callback2(nullptr, 2, &GameCapture::onFrame, this);
+        // Every compositor frame (60fps at 60fps output). Halving this capped
+        // recorded gameplay at 30 unique fps — visible stutter next to the
+        // 60fps canvas. The writer thread drops to latest-wins under load, so
+        // a slow host degrades gracefully instead of backing up.
+        obs_add_raw_video_callback2(nullptr, 1, &GameCapture::onFrame, this);
         logJson("callback");
 
         if (!opt_.anyFullscreen && !createWindowedSource()) return shutdown(stopRequested_ ? 0 : 1);
@@ -494,7 +496,7 @@ private:
                     curW = w;
                     curH = h;
                 }
-                obs_add_raw_video_callback2(nullptr, 2, &GameCapture::onFrame, this);
+                obs_add_raw_video_callback2(nullptr, 1, &GameCapture::onFrame, this);
             }
         }
         logJson("stopping", ",\"frames\":" + std::to_string(framesPublished_.load()));
