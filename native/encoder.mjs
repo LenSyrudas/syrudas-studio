@@ -153,7 +153,8 @@ export class NativeEncoder {
     if (streamCodec === 'hevc' && !selected.hevc) throw new Error(`${selected.name} cannot encode HEVC on this PC. Choose H.264 or update the GPU driver.`)
     if (streamCodec === 'av1' && !selected.av1) throw new Error(`${selected.name} cannot encode AV1 on this PC. AV1 hardware encoding needs an RTX 40-series, RX 7000-series, or Intel Arc GPU or newer.`)
     const qualityPreset = ['quality', 'balanced', 'low-latency'].includes(config.qualityPreset) ? config.qualityPreset : 'quality'
-    const rateControl = 'CBR'
+    // Local recordings encode quality-based (VBR/CQ) — see videoArguments.
+    const rateControl = localDestination ? 'VBR-CQ' : 'CBR'
     const keyframeInterval = Math.max(1, Math.min(4, Math.round(Number(config.keyframeInterval) || 2)))
     const advanced = {
       nvencPreset: config.nvencPreset,
@@ -161,6 +162,7 @@ export class NativeEncoder {
       multipass: config.multipass,
       bFrames: config.bFrames,
       profile: config.profile,
+      recording: Boolean(localDestination),
     }
 
     // Twitch Enhanced Broadcasting: several quality encodes are muxed as one
@@ -225,7 +227,9 @@ export class NativeEncoder {
         '-map', '0:v:0', '-map', '0:a:0?', ...(vodTrack ? ['-map', '1:a:0?'] : []),
         '-vf', `scale=${width}:${height}`,
         ...videoArguments(selected.id, qualityPreset, streamCodec, advanced),
-        '-b:v', `${bitrate}M`, '-maxrate', `${bitrate}M`, '-bufsize', `${bitrate * 2}M`,
+        // Streaming: CBR at the configured bitrate. Recording: quality mode
+        // (VBR/CQ) picks its own bitrate — no -b:v/-maxrate/-bufsize.
+        ...(localDestination ? [] : ['-b:v', `${bitrate}M`, '-maxrate', `${bitrate}M`, '-bufsize', `${bitrate * 2}M`]),
         '-r', String(fps), '-g', String(fps * keyframeInterval),
         '-c:a', 'aac', '-b:a', `${audioBitrate}k`, '-ar', '48000', '-ac', '2',
         '-bsf:v', 'dump_extra', '-flush_packets', '1', '-f', 'mpegts', '-mpegts_flags', 'resend_headers', 'pipe:1',

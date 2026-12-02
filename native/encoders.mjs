@@ -99,6 +99,11 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264', advance
   const preset = ['quality', 'balanced', 'low-latency'].includes(qualityPreset) ? qualityPreset : 'quality'
   const hevc = codec === 'hevc'
   const av1 = codec === 'av1'
+  // Local recordings are file outputs: quality-based rate control (the OBS
+  // pattern) instead of streaming CBR. A streaming-grade CBR bitrate starves
+  // on full-motion gameplay and the picture smears ("ghosting"). Bitrate
+  // options (-b:v/-maxrate/-bufsize) are omitted in record mode.
+  const recording = advanced?.recording === true
   // AV1 has no profile/pix-fmt pinning across vendors; HEVC uses main profile.
   const explicitProfile = !av1 && ['baseline', 'main', 'high'].includes(advanced?.profile)
   const profileArgs = av1 || explicitProfile ? [] : ['-profile:v', hevc ? 'main' : 'high']
@@ -107,6 +112,14 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264', advance
     const nvencPreset = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'].includes(advanced?.nvencPreset)
       ? advanced.nvencPreset
       : preset === 'quality' ? 'p7' : preset === 'balanced' ? 'p5' : 'p3'
+    if (recording) {
+      return [
+        '-c:v', av1 ? 'av1_nvenc' : hevc ? 'hevc_nvenc' : 'h264_nvenc', '-preset', nvencPreset,
+        ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'vbr', '-cq', '20', '-b:v', '0',
+        ...(!advanced?.tuning ? ['-tune', 'hq'] : []),
+        ...extra,
+      ]
+    }
     return [
       '-c:v', av1 ? 'av1_nvenc' : hevc ? 'hevc_nvenc' : 'h264_nvenc', '-preset', nvencPreset,
       ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'cbr',
@@ -116,6 +129,13 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264', advance
     ]
   }
   if (encoderId === 'amf') {
+    if (recording) {
+      return [
+        '-c:v', av1 ? 'av1_amf' : hevc ? 'hevc_amf' : 'h264_amf', '-quality', preset === 'quality' ? 'quality' : 'balanced',
+        ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'qvbr', '-qvbr_quality_level', '20',
+        ...extra,
+      ]
+    }
     return [
       '-c:v', av1 ? 'av1_amf' : hevc ? 'hevc_amf' : 'h264_amf', '-quality', preset === 'quality' ? 'quality' : preset === 'balanced' ? 'balanced' : 'speed',
       ...profileArgs, '-pix_fmt', 'yuv420p', '-rc', 'cbr',
@@ -124,6 +144,13 @@ export function videoArguments(encoderId, qualityPreset, codec = 'h264', advance
     ]
   }
   if (encoderId === 'qsv') {
+    if (recording) {
+      return [
+        '-c:v', av1 ? 'av1_qsv' : hevc ? 'hevc_qsv' : 'h264_qsv', '-preset', preset === 'quality' ? 'slow' : 'medium',
+        ...profileArgs, '-pix_fmt', 'nv12', '-global_quality', '20',
+        ...extra,
+      ]
+    }
     return [
       '-c:v', av1 ? 'av1_qsv' : hevc ? 'hevc_qsv' : 'h264_qsv', '-preset', preset === 'quality' ? 'slow' : preset === 'balanced' ? 'medium' : 'veryfast',
       ...profileArgs, '-pix_fmt', 'nv12',
