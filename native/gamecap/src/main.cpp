@@ -126,6 +126,7 @@ struct WindowMatch {
     std::string obsWindowString;
     std::string title;
     std::string exe;
+    HWND hwnd = nullptr;
 };
 
 // FindWindowW reads window-manager state directly and never sends window
@@ -156,7 +157,11 @@ bool fillWindowMatch(HWND hwnd, const Options& opt, const wchar_t* titleOverride
     } else {
         GetWindowTextW(hwnd, title, 512); // no InternalGetWindowText: last resort
     }
-    if (!title[0]) return false;
+    if (!title[0]) {
+        // Untitled windows (some borderless games) are matchable only when
+        // the exe filter can identify them.
+        if (opt.exe.empty()) return false;
+    }
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -181,57 +186,161 @@ bool fillWindowMatch(HWND hwnd, const Options& opt, const wchar_t* titleOverride
     out.obsWindowString = encodeObsField(title) + ":" + encodeObsField(className) + ":" + encodeObsField(exeBase);
     out.title = encodeObsField(title);
     out.exe = encodeObsField(exeBase);
+    out.hwnd = hwnd;
     return true;
 }
 
-struct SubstringSearch {
+// How the live window title may relate to the configured target. Games
+// rename their window between windowed, borderless, and fullscreen modes
+// (resolution/renderer/profile suffixes appear and disappear), so matching
+// accepts every sensible relation. Strongest first: exact title, target
+// contains the window title, window title contains the target, then exe.
+struct WindowSearch {
     const Options* opt;
     std::wstring needle;
+    enum Mode { NeedleInTitle, TitleInNeedle, ExeOnly } mode = NeedleInTitle;
     WindowMatch match;
     bool found = false;
 };
 
-BOOL CALLBACK substringEnumProc(HWND hwnd, LPARAM lp) {
-    auto* search = reinterpret_cast<SubstringSearch*>(lp);
+BOOL CALLBACK windowEnumProc(HWND hwnd, LPARAM lp) {
+    auto* search = reinterpret_cast<WindowSearch*>(lp);
     if (!IsWindowVisible(hwnd)) return TRUE;
     auto fn = internalGetWindowText();
     wchar_t title[512] = {};
     if (fn) fn(hwnd, title, 512);
     else GetWindowTextW(hwnd, title, 512);
-    // An empty needle means exe-only targeting: any visible, titled window is
-    // a candidate; the exe filter in fillWindowMatch does the real matching.
-    if (!title[0]) return TRUE;
-    if (!search->needle.empty() && !StrStrIW(title, search->needle.c_str())) return TRUE;
+    if (search->mode != WindowSearch::ExeOnly) {
+        // Title passes need a real title; exe-only passes accept untitled
+        // windows (some borderless games present none) and let the exe
+        // filter in fillWindowMatch decide.
+        if (!title[0]) return TRUE;
+        if (search->mode == WindowSearch::NeedleInTitle) {
+            if (!StrStrIW(title, search->needle.c_str())) return TRUE;
+        } else {
+            // The configured title is richer than the live one ("Game - DX11"
+            // became "Game"). Require the live title to be a meaningful
+            // substring of the target so short generic titles do not grab
+            // unrelated windows.
+            if (wcslen(title) < 4 || wcslen(title) >= search->needle.size()) return TRUE;
+            if (!StrStrIW(search->needle.c_str(), title)) return TRUE;
+        }
+    }
     if (!fillWindowMatch(hwnd, *search->opt, nullptr, search->match)) return TRUE;
     search->found = true;
     return FALSE;
 }
 
-bool findWindowByTitle(const Options& opt, WindowMatch& out) {
-    // Exe-only targeting: skip title matching entirely — the OBS source is
-    // created with WINDOW_PRIORITY_EXE, so the exe component does the matching.
+bool findTargetWindow(const Options& opt, WindowMatch& out) {
     if (!opt.title.empty()) {
         int wideLen = MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, nullptr, 0);
         if (wideLen > 1) {
             std::wstring wideTitle(size_t(wideLen - 1), L'\0');
             MultiByteToWideChar(CP_UTF8, 0, opt.title.c_str(), -1, wideTitle.data(), wideLen);
 
-            // Exact match first, then fall back to a case-insensitive substring
-            // search — games change their window title when going fullscreen
-            // (resolution/API suffixes), and users legitimately type partial titles.
             if (HWND hwnd = FindWindowW(nullptr, wideTitle.c_str()))
                 return fillWindowMatch(hwnd, opt, wideTitle.c_str(), out);
 
-            SubstringSearch search{&opt, wideTitle};
-            EnumWindows(substringEnumProc, reinterpret_cast<LPARAM>(&search));
-            if (!search.found) return false;
-            out = std::move(search.match);
-            return true;
+            WindowSearch contained{&opt, wideTitle, WindowSearch::NeedleInTitle};
+            EnumWindows(windowEnumProc, reinterpret_cast<LPARAM>(&contained));
+            if (contained.found) {
+                out = std::move(contained.match);
+                return true;
+            }
+
+            // Title drift: the game dropped or added suffixes when it
+            // switched display modes. The previously saved title contains
+            // the current one.
+            WindowSearch drift{&opt, wideTitle, WindowSearch::TitleInNeedle};
+            EnumWindows(windowEnumProc, reinterpret_cast<LPARAM>(&drift));
+            if (drift.found) {
+                out = std::move(drift.match);
+                return true;
+            }
         }
     }
 
-    SubstringSearch search{&opt, L""};
-    EnumWindows(substringEnumProc, reinterpret_cast<LPARAM>(&search));
+    // Exe-only pass: robust to any title change. Runs whenever the exe is
+    // known — even if a title was configured and simply never matched.
+    if (!opt.exe.empty()) {
+        WindowSearch byExe{&opt, L"", WindowSearch::ExeOnly};
+        EnumWindows(windowEnumProc, reinterpret_cast<LPARAM>(&byExe));
+        if (byExe.found) {
+            out = std::move(byExe.match);
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- Any-fullscreen discovery (focus independent) -------------------------
+// OBS's own any_fullscreen mode only ever inspects GetForegroundWindow(), so
+// it silently never attaches while another app has focus — chat, a browser,
+// or the studio itself. The probe below locates fullscreen game windows by
+// geometry using the same rule OBS uses to validate the foreground window
+// (the window covers its monitor within 2 px), preferring the foreground
+// window when it qualifies and then Z-order (topmost first).
+
+bool rectsNearlyEqual(const RECT& a, const RECT& b, long delta) {
+    return abs(a.left - b.left) <= delta && abs(a.right - b.right) <= delta &&
+           abs(a.top - b.top) <= delta && abs(a.bottom - b.bottom) <= delta;
+}
+
+bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
+    if (!IsWindowVisible(hwnd)) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return false;
+    wchar_t className[256] = {};
+    GetClassNameW(hwnd, className, 256);
+    // Desktop and shell windows cover monitors too.
+    if (!_wcsicmp(className, L"Progman") || !_wcsicmp(className, L"WorkerW") ||
+        !_wcsicmp(className, L"Shell_TrayWnd") || !_wcsicmp(className, L"Windows.UI.CoreWindow"))
+        return false;
+    DWORD styles = (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE);
+    // Same rule as OBS: ignore regular maximized windows.
+    if ((styles & WS_MAXIMIZE) != 0 && (styles & WS_BORDER) != 0) return false;
+    RECT rect;
+    if (!GetWindowRect(hwnd, &rect)) return false;
+    HMONITOR monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi = {0};
+    mi.cbSize = sizeof(mi);
+    if (!monitor || !GetMonitorInfo(monitor, &mi)) return false;
+    // Apps extend 1-2 px past the monitor on occasion; OBS allows that too.
+    if (!rectsNearlyEqual(rect, mi.rcMonitor, 2)) return false;
+    Options unlabeled;
+    if (!fillWindowMatch(hwnd, unlabeled, nullptr, out)) return false;
+    // Never capture the studio's own surfaces: the fullscreen program output
+    // is the Syrudas window itself.
+    std::string exeLower = out.exe;
+    for (char& c : exeLower) c = (char)tolower((unsigned char)c);
+    if (exeLower == "syrudas.exe" || exeLower == "electron.exe" ||
+        exeLower == "syrudas-gamecap.exe" || exeLower == "applicationframehost.exe")
+        return false;
+    return true;
+}
+
+struct FullscreenSearch {
+    WindowMatch match;
+    bool found = false;
+};
+
+BOOL CALLBACK fullscreenEnumProc(HWND hwnd, LPARAM lp) {
+    auto* search = reinterpret_cast<FullscreenSearch*>(lp);
+    WindowMatch candidate;
+    if (!isFullscreenCandidate(hwnd, candidate)) return TRUE;
+    search->match = std::move(candidate);
+    search->found = true;
+    return FALSE;
+}
+
+bool findFullscreenWindow(WindowMatch& out) {
+    // Foreground first keeps the classic behavior while the game is in front,
+    // so alt-tabbing never swaps to a random background window.
+    HWND foreground = GetForegroundWindow();
+    if (foreground && isFullscreenCandidate(foreground, out)) return true;
+    FullscreenSearch search;
+    EnumWindows(fullscreenEnumProc, reinterpret_cast<LPARAM>(&search));
     if (!search.found) return false;
     out = std::move(search.match);
     return true;
@@ -355,8 +464,14 @@ public:
         obs_add_raw_video_callback2(nullptr, 1, &GameCapture::onFrame, this);
         logJson("callback");
 
-        if (!opt_.anyFullscreen && !createWindowedSource()) return shutdown(stopRequested_ ? 0 : 1);
-        if (opt_.anyFullscreen) createAnyFullscreenSource();
+        // Before any wait loop so "stop" cancels a pending search immediately.
+        startStdinWatcher();
+
+        if (opt_.anyFullscreen) {
+            if (!createFullscreenSource()) return shutdown(stopRequested_ ? 0 : 1);
+            return shutdown(0);
+        }
+        if (!createWindowedSource()) return shutdown(stopRequested_ ? 0 : 1);
 
         logJson("ready");
         eventLoop();
@@ -409,13 +524,54 @@ private:
         return settings;
     }
 
-    void createAnyFullscreenSource() {
+    // Shared by window-targeted and fullscreen capture: the OBS source is a
+    // window-mode game_capture with the full "title:class:exe" triple and
+    // WINDOW_PRIORITY_EXE, so it survives later title changes.
+    bool createSourceFromMatch(const WindowMatch& m, const char* mode) {
         obs_data_t* settings = baseSettings();
-        obs_data_set_string(settings, "capture_mode", "any_fullscreen");
+        obs_data_set_string(settings, "capture_mode", "window");
+        obs_data_set_string(settings, "window", m.obsWindowString.c_str());
+        logJson("trace", ",\"step\":\"create-begin\"");
         source_ = obs_source_create("game_capture", "Syrudas game capture", settings, nullptr);
+        logJson("trace", ",\"step\":\"create-end\"");
         obs_data_release(settings);
-        if (source_) obs_set_output_source(0, source_);
-        logJson(source_ ? "source" : "error", source_ ? ",\"mode\":\"any_fullscreen\"" : ",\"message\":\"game_capture create failed\"");
+        if (!source_) {
+            logJson("error", ",\"message\":\"game_capture create failed\"");
+            return false;
+        }
+        obs_set_output_source(0, source_);
+        logJson("source", std::string(",\"mode\":\"") + mode + "\",\"window\":\"" + jsonEscape(m.title) + "\",\"exe\":\"" + jsonEscape(m.exe) + "\"");
+        return true;
+    }
+
+    // Fullscreen capture that works no matter which app has focus, and moves
+    // on to the next fullscreen game when the current one closes. Locating the
+    // window here (by geometry) instead of asking OBS's foreground-only
+    // any_fullscreen mode is what makes both behaviors possible.
+    bool createFullscreenSource() {
+        bool announced = false;
+        while (!stopRequested_) {
+            WindowMatch m;
+            if (findFullscreenWindow(m)) {
+                if (!createSourceFromMatch(m, "any_fullscreen")) return false;
+                logJson("ready");
+                eventLoop(&m.hwnd);
+                obs_set_output_source(0, nullptr);
+                obs_source_release(source_);
+                source_ = nullptr;
+                hooked_ = false;
+                if (!stopRequested_) logJson("detached", ",\"message\":\"fullscreen window closed; looking for the next fullscreen window\"");
+                announced = false;
+                continue;
+            }
+            if (!announced) {
+                announced = true;
+                logJson("waiting", ",\"message\":\"no fullscreen window is open yet\"");
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+        logJson("stopped", ",\"message\":\"stopped while waiting for a fullscreen window\"");
+        return true;
     }
 
     bool createWindowedSource() {
@@ -424,23 +580,12 @@ private:
         bool announced = false;
         while (!stopRequested_) {
             WindowMatch m;
-            if (findWindowByTitle(opt_, m)) {
-                obs_data_t* settings = baseSettings();
-                obs_data_set_string(settings, "capture_mode", "window");
-                obs_data_set_string(settings, "window", m.obsWindowString.c_str());
-                logJson("trace", ",\"step\":\"create-begin\"");
-                source_ = obs_source_create("game_capture", "Syrudas game capture", settings, nullptr);
-                logJson("trace", ",\"step\":\"create-end\"");
-                obs_data_release(settings);
-                if (!source_) {
-                    logJson("error", ",\"message\":\"game_capture create failed\"");
-                    return false;
-                }
-                obs_set_output_source(0, source_);
-                logJson("source", ",\"mode\":\"window\",\"window\":\"" + jsonEscape(m.title) + "\",\"exe\":\"" + jsonEscape(m.exe) + "\"");
-                return true;
+            if (findTargetWindow(opt_, m)) return createSourceFromMatch(m, "window");
+            if (!announced) {
+                announced = true;
+                const std::string target = opt_.title.empty() ? opt_.exe : opt_.title;
+                logJson("waiting", ",\"target\":\"" + jsonEscape(target) + "\",\"message\":\"target window not found yet\"");
             }
-            if (!announced) { announced = true; logJson("waiting", ",\"message\":\"target window not found yet\""); }
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
         logJson("stopped", ",\"message\":\"stopped while waiting for the target window\"");
@@ -466,8 +611,9 @@ private:
         self->framesPublished_++;
     }
 
-    void eventLoop() {
-        // stdin watcher: "stop" line or EOF ends the capture.
+    // "stop" line or EOF on stdin ends the capture. Started before any wait
+    // loop so "stop" cancels a pending window search immediately.
+    void startStdinWatcher() {
         std::thread stdinThread([this] {
             std::string line;
             while (std::getline(std::cin, line)) {
@@ -476,10 +622,15 @@ private:
             stopRequested_ = true;
         });
         stdinThread.detach();
+    }
 
+    void eventLoop(const HWND* targetWindow = nullptr) {
         uint32_t curW = 0, curH = 0;
         while (!stopRequested_) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            // Fullscreen mode retargets when its window dies; window mode
+            // keeps its source (OBS re-attaches to the same window itself).
+            if (targetWindow && !IsWindow(*targetWindow)) return;
             if (!source_) continue;
             uint32_t w = obs_source_get_width(source_);
             uint32_t h = obs_source_get_height(source_);
@@ -499,7 +650,7 @@ private:
                 obs_add_raw_video_callback2(nullptr, 1, &GameCapture::onFrame, this);
             }
         }
-        logJson("stopping", ",\"frames\":" + std::to_string(framesPublished_.load()));
+        if (stopRequested_) logJson("stopping", ",\"frames\":" + std::to_string(framesPublished_.load()));
     }
 
     int shutdown(int code) {

@@ -52,8 +52,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     RegisterClassW(&wc);
     const DWORD style = borderless ? (WS_POPUP | WS_VISIBLE) : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"GameCap Test Pattern", style,
-                                borderless ? 0 : 200, borderless ? 0 : 120, w, h, nullptr, nullptr, inst, nullptr);
+                                (borderless || exclusive) ? 0 : 200, (borderless || exclusive) ? 0 : 120, w, h, nullptr, nullptr, inst, nullptr);
     ShowWindow(hwnd, show);
+    // OBS's "any fullscreen" game capture only ever inspects the FOREGROUND
+    // window (get_fullscreen_window -> GetForegroundWindow), so the target
+    // has to be the front window for that mode to attach.
+    SetForegroundWindow(hwnd);
 
     DXGI_SWAP_CHAIN_DESC sd = {};
     sd.BufferCount = 2;

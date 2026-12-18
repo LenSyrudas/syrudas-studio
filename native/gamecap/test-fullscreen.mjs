@@ -31,7 +31,13 @@ await delay(2500) // let the game reach fullscreen before the hook tries
 
 const helperArgs = ['--runtime', RUNTIME, '--pipe', PIPE]
 if (mode === 'any') helperArgs.push('--any')
-else helperArgs.push('--title', arg('title', 'GameCap Test Pattern'))
+else {
+  // --exeFilter mirrors the app's layer targeting: both filters are passed
+  // when known, so title-drift cases can fall back to the exe match.
+  const exe = arg('exeFilter')
+  if (exe) helperArgs.push('--exe', exe)
+  helperArgs.push('--title', arg('title', 'GameCap Test Pattern'))
+}
 
 const logStream = fs.createWriteStream(LOG)
 const helper = spawn(EXE, helperArgs, { stdio: ['pipe', 'pipe', 'pipe'], cwd: `${RUNTIME}/bin/64bit` })

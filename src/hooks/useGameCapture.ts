@@ -62,9 +62,20 @@ export function useGameCapture(scenes: Scene[]) {
     const offStatus = bridge.onGameCaptureStatus((status) => {
       const id = status.id.replace(/^game-/, '')
       if (!desired.current.has(id)) return
+      const target = desired.current.get(id)
       if (status.state === 'hooked') setStatuses((current) => ({ ...current, [id]: '' }))
-      else if (status.state === 'waiting') setStatuses((current) => ({ ...current, [id]: 'Waiting for the game window…' }))
-      else if (status.state === 'error') {
+      else if (status.state === 'waiting') {
+        // Say what the capture is looking for: a bare "waiting" left users
+        // guessing whether anything was wrong at all.
+        const label = target?.anyFullscreen
+          ? 'a game covering a display'
+          : `"${target?.title || target?.exe || 'the game'}"`
+        const detail = `Looking for ${label} — open the game and it attaches itself`
+        setStatuses((current) => ({ ...current, [id]: detail }))
+        toast.info(detail)
+      } else if (status.state === 'detached') {
+        setStatuses((current) => ({ ...current, [id]: 'Game closed — waiting for the next fullscreen game' }))
+      } else if (status.state === 'error') {
         setStatuses((current) => ({ ...current, [id]: status.message ?? 'Game capture failed' }))
         toast.error(status.message ?? 'Game capture failed')
       } else if (status.state === 'stopped') {

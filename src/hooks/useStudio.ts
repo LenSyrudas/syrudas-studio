@@ -300,17 +300,21 @@ export function useStudio() {
     }
   }, [attachVideoSource])
 
-  const connectGame = useCallback(async (title?: string, anyFullscreen = false) => {
+  const connectGame = useCallback(async (title?: string, anyFullscreen = false, exe?: string) => {
     if (!window.syrudasNative?.startGameCapture) {
       toast.error('Game capture needs the Syrudas Windows app')
-      return
+      return false
     }
+    // The exe travels with the layer: games rename their window between
+    // windowed, borderless, and fullscreen modes, and targeting by exe keeps
+    // the capture attached through those changes.
     addLayer('game', {
       name: anyFullscreen ? 'Game capture (fullscreen)' : `Game: ${title}`,
-      gameTitle: title, gameAnyFullscreen: anyFullscreen,
+      gameTitle: title, gameAnyFullscreen: anyFullscreen, gameExe: exe || undefined,
       x: 120, y: 100, width: 1320, height: 780, fit: 'contain',
     })
-    toast.success(anyFullscreen ? 'Game capture will hook the next fullscreen game' : `Game capture hooking "${title}"`)
+    toast.success(anyFullscreen ? 'Game capture will hook the next game that covers a display' : `Game capture hooking "${title}"`)
+    return true
   }, [addLayer])
 
   const connectMicrophone = useCallback(async (deviceId?: string): Promise<boolean> => {

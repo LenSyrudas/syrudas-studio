@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, screen, session, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { NativeEncoder } from './encoder.mjs'
@@ -275,19 +276,41 @@ ipcMain.handle('syrudas:engine-info', async () => ({
   ...await encoder.getCapabilities(),
 }))
 
+// Windows source ids carry the owning pid ("window:<pid>:<hwnd>"). Game
+// capture targets bind to the exe name, which survives the window-title
+// changes games make between windowed, borderless, and fullscreen modes, so
+// the picker resolves pid -> exe once per listing.
+const processNameByPid = () => new Promise((resolve) => {
+  execFile('tasklist', ['/FO', 'CSV', '/NH'], { windowsHide: true, encoding: 'utf8', timeout: 5000 }, (error, stdout) => {
+    const names = new Map()
+    if (error) return resolve(names)
+    for (const line of stdout.split('\n')) {
+      const match = /^"([^"]+)","(\d+)"/.exec(line.trim())
+      if (match) names.set(match[2], match[1])
+    }
+    resolve(names)
+  })
+})
+
 ipcMain.handle('syrudas:capture-sources', async () => {
   const sources = await desktopCapturer.getSources({
     types: ['screen', 'window'],
     thumbnailSize: { width: 480, height: 270 },
     fetchWindowIcons: true,
   })
-  return sources.map((source) => ({
-    id: source.id,
-    name: source.name,
-    kind: source.id.startsWith('screen:') ? 'screen' : 'window',
-    thumbnail: source.thumbnail.isEmpty() ? undefined : source.thumbnail.toDataURL(),
-    appIcon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : undefined,
-  }))
+  const processes = await processNameByPid()
+  return sources.map((source) => {
+    const isScreen = source.id.startsWith('screen:')
+    const pid = isScreen ? '' : (source.id.split(':')[1] ?? '')
+    return {
+      id: source.id,
+      name: source.name,
+      kind: isScreen ? 'screen' : 'window',
+      exe: processes.get(pid),
+      thumbnail: source.thumbnail.isEmpty() ? undefined : source.thumbnail.toDataURL(),
+      appIcon: source.appIcon && !source.appIcon.isEmpty() ? source.appIcon.toDataURL() : undefined,
+    }
+  })
 })
 
 ipcMain.handle('syrudas:capture-select', async (_event, id) => {

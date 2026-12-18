@@ -15,7 +15,7 @@ interface CaptureSourceDialogProps {
   onConnectScreen: (id?: string, name?: string, kind?: 'screen' | 'window') => Promise<boolean | void>
   onConnectCamera: (id?: string) => Promise<boolean | void>
   onConnectAudio: (id?: string) => Promise<boolean | void>
-  onConnectGame: (title?: string, anyFullscreen?: boolean) => Promise<boolean | void>
+  onConnectGame: (title?: string, anyFullscreen?: boolean, exe?: string) => Promise<boolean | void>
   onConnectAppAudio?: (session: { pid: number; name: string; exe: string }) => void
 }
 
@@ -81,7 +81,7 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
     setBusyId(device.id)
     try {
       let ok: boolean | void | undefined
-      if (tab === 'game') ok = await onConnectGame(device.name)
+      if (tab === 'game') ok = await onConnectGame(device.name, false, device.exe)
       else if (device.kind === 'camera') ok = await onConnectCamera(device.id)
       else if (device.kind === 'audio') ok = await onConnectAudio(device.id)
       else ok = await onConnectScreen(device.id, device.name, device.kind)
@@ -150,7 +150,7 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
             <button className="capture-source" disabled={busyId !== null} onClick={() => { setBusyId('__any'); void onConnectGame(undefined, true).then(() => onOpenChange(false)).finally(() => setBusyId(null)) }}>
               <div className="capture-device-icon"><Gamepad2 size={28} /></div>
               <span>Any fullscreen game</span>
-              <small>{busyId === '__any' ? 'Connecting…' : 'Hooks whatever game goes fullscreen next'}</small>
+              <small>{busyId === '__any' ? 'Connecting…' : 'Follows whichever game is covering a display — in front or not'}</small>
             </button>
           )}
           {visible.map((device) => (

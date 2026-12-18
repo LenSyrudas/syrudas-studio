@@ -106,6 +106,8 @@ export interface CaptureDevice {
   thumbnail?: string
   /** Application icon for window sources (native capture only). */
   appIcon?: string
+  /** Owning executable basename for window sources, e.g. "game.exe" (native capture only). */
+  exe?: string
 }
 
 export interface EncoderSettings {
