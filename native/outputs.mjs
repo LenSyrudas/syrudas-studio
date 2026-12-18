@@ -32,9 +32,9 @@ export class DestinationOutputManager {
     this.stopping = false
     this.outputs = new Map()
     this.tsCarry = Buffer.alloc(0)
-    this.replayBuffer = Buffer.alloc(0)
     this.replayPackets = []
     this.replayBytes = 0
+    this.stopPromise = null
     this.patPacket = null
     this.pmtPacket = null
     this.spsPackets = []
@@ -136,11 +136,14 @@ export class DestinationOutputManager {
     child.stdin.on('error', (error) => {
       if (generation === output.generation) this.restart(output, error.message)
     })
-    if (this.replayBuffer.length) {
+    // Recovery resumes from the buffered keyframe; concatenate the carried GOP
+    // here (lazily) rather than on every captured chunk.
+    const replayStart = this.replayBytes ? Buffer.concat(this.replayPackets, this.replayBytes) : Buffer.alloc(0)
+    if (replayStart.length) {
       const headers = []
-      if (!hasNalType(this.replayBuffer, 7)) headers.push(...this.spsPackets)
-      if (!hasNalType(this.replayBuffer, 8)) headers.push(...this.ppsPackets)
-      const prefix = [this.patPacket, this.pmtPacket, ...headers, this.replayBuffer].filter(Boolean)
+      if (!hasNalType(replayStart, 7)) headers.push(...this.spsPackets)
+      if (!hasNalType(replayStart, 8)) headers.push(...this.ppsPackets)
+      const prefix = [this.patPacket, this.pmtPacket, ...headers, replayStart].filter(Boolean)
       try { child.stdin.write(Buffer.concat(prefix)) } catch (error) {
         this.restart(output, error instanceof Error ? error.message : 'Replay buffer write failed')
       }
@@ -180,7 +183,7 @@ export class DestinationOutputManager {
     child.once('close', (code, signal) => {
       if (generation !== output.generation) return
       output.process = null
-      const detail = output.log.split('\n').filter(Boolean).slice(-2).join(' ')
+      const detail = this.redact(output.log.split('\n').filter(Boolean).slice(-2).join(' '))
       if (this.stopping || !this.active) {
         const failed = output.kind === 'file' && code !== 0
         output.state = failed ? 'error' : 'stopped'
@@ -224,6 +227,11 @@ export class DestinationOutputManager {
     this.schedule(output, error, immediate, resetAttempts)
   }
 
+  /** Concatenated keyframe-start segment, assembled on read (tests, recovery). */
+  get replayBuffer() {
+    return this.replayBytes ? Buffer.concat(this.replayPackets, this.replayBytes) : Buffer.alloc(0)
+  }
+
   captureReplay(chunk) {
     const data = this.tsCarry.length ? Buffer.concat([this.tsCarry, chunk]) : chunk
     let offset = 0
@@ -236,7 +244,9 @@ export class DestinationOutputManager {
       offset += TS_PACKET_BYTES
     }
     this.tsCarry = Buffer.from(data.subarray(offset))
-    this.replayBuffer = this.replayBytes ? Buffer.concat(this.replayPackets, this.replayBytes) : Buffer.alloc(0)
+    // The concatenated replay start is not rebuilt per chunk: at up-to-48 MB
+    // of carried GOP it cost a full memcpy on every write() and stalled the
+    // main loop under load. launch() concatenates on demand instead.
   }
 
   capturePacket(packet) {
@@ -268,17 +278,25 @@ export class DestinationOutputManager {
     if (hasSps) this.spsPackets = [Buffer.from(packet)]
     if (hasPps) this.ppsPackets = [Buffer.from(packet)]
     const startsPes = Boolean(packet[1] & 0x40)
-    if ((hasSps || hasIdr) && startsPes) {
-      this.replayPackets = [packet]
-      this.replayBytes = packet.length
-    } else if (this.replayBytes) {
-      if (this.replayBytes + packet.length <= MAX_REPLAY_BYTES) {
-        this.replayPackets.push(packet)
-        this.replayBytes += packet.length
+    if (this.replayBytes) {
+      // Copy the packet view: holding data.subarray() slices pins each parent
+      // chunk buffer until the next IDR.
+      const copy = Buffer.from(packet)
+      if ((hasSps || hasIdr) && startsPes) {
+        this.replayPackets = [copy]
+        this.replayBytes = copy.length
       } else {
-        this.replayPackets = []
-        this.replayBytes = 0
+        if (this.replayBytes + copy.length <= MAX_REPLAY_BYTES) {
+          this.replayPackets.push(copy)
+          this.replayBytes += copy.length
+        } else {
+          this.replayPackets = []
+          this.replayBytes = 0
+        }
       }
+    } else if ((hasSps || hasIdr) && startsPes) {
+      this.replayPackets = [Buffer.from(packet)]
+      this.replayBytes = packet.length
     }
   }
 
@@ -310,8 +328,21 @@ export class DestinationOutputManager {
   }
 
   async stop() {
+    // Re-entrant stop() callers must await the in-flight teardown — returning
+    // early lets a recording finalize (and report bytes) while file workers
+    // are still writing the container trailer.
+    if (this.stopPromise) return this.stopPromise
     if (this.stopping) return this.snapshot()
     this.stopping = true
+    this.stopPromise = this.drainOutputs()
+    try {
+      return await this.stopPromise
+    } finally {
+      this.stopPromise = null
+    }
+  }
+
+  async drainOutputs() {
     this.active = false
     const waits = []
     for (const output of this.outputs.values()) {
@@ -322,7 +353,7 @@ export class DestinationOutputManager {
       output.state = fileAlreadyFailed ? 'error' : 'stopping'
       const child = output.process
       if (child) {
-        child.stdin.end()
+        try { child.stdin.end() } catch { /* already closed */ }
         waits.push(output.closePromise)
         setTimeout(() => {
           if (output.process === child) {

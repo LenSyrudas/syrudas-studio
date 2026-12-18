@@ -18,6 +18,8 @@ release*/
 .gpu-tools/
 qa-artifacts/
 packaged-verification.mkv
+# QA capture artifacts accidentally left at the repo root
+/*.mkv
 NVIDIA Corporation/
 native/.encoder-test/
 

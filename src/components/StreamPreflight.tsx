@@ -2,7 +2,7 @@ import { Check, CircleHelp, Lock, MonitorUp, Radio, Square } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
 import type { Destination, EncoderSettings } from '../types/studio'
 import type { NativeInfo, NativeStatus } from '../types/native'
-import { destinationHealthLabel } from '../destinationHealth'
+import { destinationHealthLabel, formatBitrate } from '../destinationHealth'
 import { resolveStreamCodec, clampToPlatformProfile, getPlatformAdjustments } from '../platformProfiles'
 import { effectiveEncoder } from '../encoderGroups'
 
@@ -50,10 +50,10 @@ export function StreamPreflight(props: StreamPreflightProps) {
         <div className="preflight-stats">
           <div><span>MASTER</span><b>{encoder.resolution.split('x')[1]}p{encoder.fps}</b></div>
           <div><span>OUTPUTS</span><b>{destinations.length}</b></div>
-          <div><span>{nativeLive ? 'THROUGHPUT' : 'UPLOAD'}</span><b>{nativeLive ? nativeStatus.bitrate ?? 'Measuring' : `${upload} Mbps`}</b></div>
+          <div><span>{nativeLive ? 'THROUGHPUT' : 'UPLOAD'}</span><b>{nativeLive ? formatBitrate(nativeStatus.bitrate) || 'Measuring' : `${upload} Mbps`}</b></div>
         </div>
         <div className="preflight-checks">
-          <div><Check size={15} /><span>Program compositor ready</span><b>PASS</b></div>
+          <div><Check size={15} /><span>Program compositor — {encoder.resolution.replace('x', ' × ')} at {encoder.fps} FPS</span><b>READY</b></div>
           <div className={compatibilityIssues.length ? 'warning' : ''}>{compatibilityIssues.length ? <CircleHelp size={15} /> : <Check size={15} />}<span>{compatibilityIssues.length ? compatibilityIssues[0] : 'Enabled platform encoding profiles are compatible'}</span><b>{compatibilityIssues.length ? 'ACTION' : 'PASS'}</b></div>
           <div className={nativeAvailable ? '' : 'warning'}>{nativeAvailable ? <Check size={15} /> : <CircleHelp size={15} />}<span>{nativeAvailable ? 'Bundled FFmpeg native engine available' : 'Native Windows engine not detected'}</span><b>{nativeAvailable ? 'PASS' : 'NOTE'}</b></div>
           {nativeAvailable && <div className={gpu?.available ? '' : 'warning'}>{gpu?.available ? <Check size={15} /> : <CircleHelp size={15} />}<span>{gpu?.available ? `${gpu.name} — H.264 ✓ · HEVC ${gpu.hevc ? '✓' : '✗'} · AV1 ${gpu.av1 ? '✓' : '✗'}` : 'No supported GPU encoder detected'}</span><b>{gpu?.available ? 'GPU' : 'FAIL'}</b></div>}

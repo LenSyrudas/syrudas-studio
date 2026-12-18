@@ -131,4 +131,5 @@ contextBridge.exposeInMainWorld('syrudasNative', {
     ipcRenderer.on('syrudas:vcam-status', wrapped)
     return () => ipcRenderer.removeListener('syrudas:vcam-status', wrapped)
   },
+  diagLog: (entry) => ipcRenderer.send('syrudas:diag', entry),
 })

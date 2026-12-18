@@ -28,6 +28,7 @@ export function useVerticalStreaming(
 ) {
   const [status, setStatus] = useState<NativeStatus>(initialStatus)
   const recorderRef = useRef<MediaRecorder | null>(null)
+  const startingRef = useRef(false)
   const streamRef = useRef<MediaStream | null>(null)
   const queueRef = useRef<Promise<void>>(Promise.resolve())
   const previousHealthRef = useRef<Record<string, string>>({})
@@ -70,6 +71,7 @@ export function useVerticalStreaming(
       })
     }
     const result = await finishNativeCapture(queueRef.current, () => window.syrudasNative!.stopVertical())
+      .catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : 'The vertical stream could not be stopped cleanly' }))
     streamRef.current?.getVideoTracks().forEach((track) => track.stop())
     streamRef.current = null
     previousHealthRef.current = {}
@@ -81,7 +83,7 @@ export function useVerticalStreaming(
     return true
   }, [])
 
-  const startVertical = useCallback(async (destinations: Destination[], keys: Record<string, string>, bitrate: number, autoReconnect: boolean) => {
+  const launchVertical = useCallback(async (destinations: Destination[], keys: Record<string, string>, bitrate: number, autoReconnect: boolean) => {
     const canvas = canvasRef.current
     if (!window.syrudasNative || !canvas) {
       toast.error('Open Syrudas for Windows to stream the vertical canvas')
@@ -169,6 +171,27 @@ export function useVerticalStreaming(
       return false
     }
   }, [canvasRef, encoderConfig, fps, getProgramAudioStream, resolution])
+
+  // startingRef is set synchronously at entry — recorderRef registers only
+  // after the native start() awaits, and a second click in that window would
+  // spawn a duplicate native start and corrupt the session status.
+  const startVertical = useCallback(async (destinations: Destination[], keys: Record<string, string>, bitrate: number, autoReconnect: boolean) => {
+    if (startingRef.current || recorderRef.current) {
+      toast.info('The vertical stream is already running')
+      return false
+    }
+    startingRef.current = true
+    try {
+      return await launchVertical(destinations, keys, bitrate, autoReconnect)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The vertical stream could not start'
+      setStatus({ state: 'error', message })
+      toast.error(message)
+      return false
+    } finally {
+      startingRef.current = false
+    }
+  }, [launchVertical])
 
   const reconnectVerticalDestination = useCallback(async (id: string) => {
     if (!window.syrudasNative) return false

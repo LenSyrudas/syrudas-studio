@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { toast } from 'sonner'
+import { mirrorCanvas, type CanvasMirror } from '../lib/canvasMirror.ts'
 
 export type VirtualCameraState = 'off' | 'starting' | 'live' | 'error'
 
@@ -14,6 +15,7 @@ export function useVirtualCamera(canvasRef: RefObject<HTMLCanvasElement | null>)
   const [installed, setInstalled] = useState<boolean | null>(null)
   const pumping = useRef(false)
   const stopRequested = useRef(false)
+  const mirrorRef = useRef<CanvasMirror | null>(null)
 
   useEffect(() => {
     const bridge = window.syrudasNative
@@ -95,24 +97,38 @@ export function useVirtualCamera(canvasRef: RefObject<HTMLCanvasElement | null>)
     if (pumping.current) return true
     setState('starting')
     // Fixed 720p30 feed — universally accepted by Meet/Teams/Discord/Zoom.
-    canvas.width = 1280
-    canvas.height = 720
-    const result = await bridge.startVirtualCamera({ width: canvas.width, height: canvas.height, fps: 30 })
+    // Rendered from a resized mirror: never resize the shared program canvas
+    // here, it may be feeding a live stream or recording at another size.
+    const mirror = mirrorCanvas(canvas, 1280, 720)
+    mirrorRef.current = mirror
+    const result = await bridge.startVirtualCamera({ width: mirror.canvas.width, height: mirror.canvas.height, fps: 30 })
     if (!result.ok) {
+      mirror.stop()
+      mirrorRef.current = null
       setState('error')
       toast.error(result.error ?? 'Virtual camera could not start')
       return false
     }
     stopRequested.current = false
     pumping.current = true
-    void pump(canvas).finally(() => { pumping.current = false })
+    void pump(mirror.canvas).finally(() => { mirror.stop(); mirrorRef.current = null; pumping.current = false })
     return true
   }, [canvasRef, pump])
 
   const stop = useCallback(async () => {
     stopRequested.current = true
+    mirrorRef.current?.stop()
+    mirrorRef.current = null
     await window.syrudasNative?.stopVirtualCamera()
     setState('off')
+  }, [])
+
+  // The pump loop must not outlive the hook.
+  useEffect(() => () => {
+    stopRequested.current = true
+    mirrorRef.current?.stop()
+    mirrorRef.current = null
+    void window.syrudasNative?.stopVirtualCamera()
   }, [])
 
   return { state, installed, install, start, stop }

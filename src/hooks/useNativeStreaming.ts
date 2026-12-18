@@ -33,7 +33,7 @@ export function useNativeStreaming(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   encoder: EncoderSettings,
   getProgramAudioStream: () => MediaStream | null,
-  resolveAudioMix?: (mix: AudioMixConfig) => MediaStream | null,
+  resolveAudioMix?: (mix: AudioMixConfig, key?: string) => MediaStream | null,
   getVodAudioStream?: () => MediaStream | null,
   vodActive?: boolean,
 ) {
@@ -44,6 +44,10 @@ export function useNativeStreaming(
   useEffect(() => { statusRef.current = statusBySession }, [statusBySession])
   const { sessions, activeId, beginSession, recordHealth, endSession, clearHistory } = useRecoveryHistory()
   const runtimesRef = useRef(new Map<string, SessionRuntime>())
+  const startingRef = useRef(false)
+  // destinationId -> running mixer-bus key, so live mix edits retune the bus
+  // the encode session is actually listening to (see resolveAudioMix).
+  const mixKeysRef = useRef<Record<string, string>>({})
   const streamRef = useRef<MediaStream | null>(null)
   const previousErrorRef = useRef('')
   const previousHealthRef = useRef<Record<string, string>>({})
@@ -98,7 +102,7 @@ export function useNativeStreaming(
       const results = await Promise.all(sessionIds.map((id) => window.syrudasNative!.stop(id)))
       const failed = results.find((entry) => !entry.ok)
       return failed ?? { ok: true }
-    })
+    }).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : 'The stream could not be stopped cleanly' }))
     runtimesRef.current.clear()
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
@@ -108,10 +112,17 @@ export function useNativeStreaming(
       patchSessionStatus(sessionIds[0] ?? 'main', { state: 'error', message: result.error })
       return false
     }
+    // Sessions the native side never knew (or replaced across runs) get no
+    // stop event — mark everything stopped or one stale 'stopping' entry would
+    // wedge the UI in a busy state forever.
+    setStatusBySession((current) => Object.fromEntries(
+      Object.entries(current).map(([id, status]) => [id, { ...status, state: 'stopped' as const, message: 'The native stream stopped' }]),
+    ))
+    mixKeysRef.current = {}
     return true
   }, [endSession, patchSessionStatus])
 
-  const startNative = useCallback(async (destinations: Destination[], keys: Record<string, string>, autoReconnect: boolean) => {
+  const launchNative = useCallback(async (destinations: Destination[], keys: Record<string, string>, autoReconnect: boolean) => {
     const canvas = canvasRef.current
     if (!window.syrudasNative || !canvas) {
       toast.error('Open Syrudas for Windows to use native multistreaming')
@@ -144,6 +155,11 @@ export function useNativeStreaming(
     }))
     beginSession(nativeDestinations)
     previousHealthRef.current = {}
+    // Stale entries from a previous run poison the aggregation (an old 'error'
+    // outweighs the new 'live' state and hides the Stop control) — new run,
+    // clean slate.
+    setStatusBySession({})
+    mixKeysRef.current = {}
 
     // Roll back partially started sessions on any failure.
     const rollback = async (message: string) => {
@@ -181,7 +197,18 @@ export function useNativeStreaming(
 
       for (const group of groups) {
         patchSessionStatus(group.id, { state: 'starting', message: `Negotiating ${describeGroup(group)}` })
-        const groupAudio = group.audioMix && resolveAudioMix ? resolveAudioMix(group.audioMix) : programAudio
+        // Bus identity comes from the group's destinations, not the config
+        // hash: a config-derived id minted a whole new AudioNode bus per edit
+        // (leaking nodes) and left the running encode on the stale bus (so
+        // live mix edits were never heard). Stable keys make setCustomMix
+        // retune the bus the encoder is actually listening to.
+        const mixKey = `grp-${group.destinations.map((destination) => destination.id).sort().join('-')}`
+        const groupAudio = group.audioMix && resolveAudioMix ? resolveAudioMix(group.audioMix, mixKey) : programAudio
+        if (group.audioMix) {
+          const keys = { ...mixKeysRef.current }
+          for (const destination of group.destinations) keys[destination.id] = mixKey
+          mixKeysRef.current = keys
+        }
         const audioTracks = groupAudio?.getAudioTracks() ?? []
         const groupStream = new MediaStream([...videoTracks, ...audioTracks])
         // Second audio track: the clean VOD feed, published to Twitch as an
@@ -235,6 +262,9 @@ export function useNativeStreaming(
             }).catch((error: unknown) => {
               patchSessionStatus(group.id, { state: 'error', message: error instanceof Error ? error.message : 'Frame delivery failed' })
               if (runtime.recorder?.state === 'recording') runtime.recorder.stop()
+              // Close the native session too — a stopped recorder feeding a live
+              // encoder leaves an unstoppable zombie stream.
+              void window.syrudasNative?.stop(group.id)
             })
           }
           recorder.onerror = () => {
@@ -276,6 +306,27 @@ export function useNativeStreaming(
     }
   }, [beginSession, canvasRef, encoder, endSession, getProgramAudioStream, resolveAudioMix, patchSessionStatus, nativeInfo, getVodAudioStream, vodActive])
 
+  // startingRef flips synchronously at entry: runtimes register only after the
+  // native start() awaits, and without this guard a second Go Live in that
+  // window rolled back — tearing down the stream that had already come up.
+  const startNative = useCallback(async (destinations: Destination[], keys: Record<string, string>, autoReconnect: boolean) => {
+    if (startingRef.current || runtimesRef.current.size) {
+      toast.info('The native stream is already running')
+      return false
+    }
+    startingRef.current = true
+    try {
+      return await launchNative(destinations, keys, autoReconnect)
+    } catch (error) {
+      // Never reject: start/stop are invoked fire-and-forget from the UI.
+      const message = error instanceof Error ? error.message : 'The native stream could not start'
+      toast.error(message)
+      return false
+    } finally {
+      startingRef.current = false
+    }
+  }, [launchNative])
+
   const reconnectDestination = useCallback(async (id: string) => {
     if (!window.syrudasNative) return false
     const owner = Object.entries(statusRef.current).find(([, status]) => status.destinationHealth?.some((health) => health.id === id))
@@ -304,6 +355,7 @@ export function useNativeStreaming(
     nativeInfo,
     nativeStatus,
     statusBySession,
+    audioMixKeys: mixKeysRef.current,
     nativeLive: nativeStatus.state === 'live',
     nativeBusy: nativeStatus.state === 'starting' || nativeStatus.state === 'stopping',
     recoverySessions: sessions,

@@ -45,6 +45,7 @@ export function useProductionRecording(
   const replayStartRef = useRef(0)
   const replayDurationRef = useRef(replayDuration)
   const stoppingRef = useRef(false)
+  const startingRef = useRef(false)
   const recording = status.state === 'starting' || status.state === 'live' || status.state === 'stopping'
   const busy = status.state === 'starting' || status.state === 'stopping'
 
@@ -122,12 +123,19 @@ export function useProductionRecording(
       setActiveCodec('Ready')
       toast.success('Recording ready to download')
       return true
+    } catch (error) {
+      // Never let a teardown failure escape as an unhandled rejection — the
+      // user must see it and the button must recover.
+      const message = error instanceof Error ? error.message : 'The recording could not be stopped'
+      setStatus({ ...idleStatus, state: 'error', message })
+      toast.error(message)
+      return false
     } finally {
       stoppingRef.current = false
     }
   }, [addFinishedRecording])
 
-  const startRecording = useCallback(async (): Promise<boolean> => {
+  const beginRecording = useCallback(async (): Promise<boolean> => {
     const canvas = canvasRef.current
     if (!canvas || recorderRef.current || stoppingRef.current) return false
     let token: string | undefined
@@ -216,6 +224,28 @@ export function useProductionRecording(
     }
   }, [canvasRef, getProgramAudioStream, getVodAudioStream, vodActive, settings])
 
+  // startingRef guards the async window before recorderRef is set: a second
+  // click here previously fired a second save dialog / native start, and the
+  // failure overwrote the live recording's status — making it unstoppable.
+  const startRecording = useCallback(async (): Promise<boolean> => {
+    if (startingRef.current) {
+      toast.info('Recording is already starting — give it a moment')
+      return false
+    }
+    startingRef.current = true
+    try {
+      return await beginRecording()
+    } catch (error) {
+      // Never reject: the hotkey path calls this fire-and-forget.
+      const message = error instanceof Error ? error.message : 'Recording could not start'
+      setStatus({ ...idleStatus, state: 'error', message })
+      toast.error(message)
+      return false
+    } finally {
+      startingRef.current = false
+    }
+  }, [beginRecording])
+
   const stopReplayBuffer = useCallback(async () => {
     await replayRecorderRef.current?.stop()
     replayRecorderRef.current = null
@@ -232,7 +262,14 @@ export function useProductionRecording(
       const program = createProgramRecorder(canvas, { ...encoder, bitrate: Math.min(encoder.bitrate, 16) }, getProgramAudioStream(), (blob) => {
         replayChunksRef.current = trimReplayBuffer([...replayChunksRef.current, { blob, timestamp: Date.now() }], Date.now(), replayDurationRef.current)
         setReplayBytesUsed(replayBytes(replayChunksRef.current))
-      }, (message) => { toast.error(message); setReplayEnabledState(false) })
+      }, (message) => {
+        // Clear the dead recorder so the toggle can restart the buffer —
+        // leaving the ref set made the Instant Replay switch permanently stuck.
+        toast.error(message)
+        void replayRecorderRef.current?.stop()
+        replayRecorderRef.current = null
+        setReplayEnabledState(false)
+      })
       replayRecorderRef.current = program
       program.recorder.start(1000)
       return true

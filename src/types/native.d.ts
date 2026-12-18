@@ -225,6 +225,8 @@ interface SyrudasNativeBridge {
   stopVirtualCamera: () => Promise<NativeResult>
   sendVirtualCameraFrame: (frame: VirtualCameraFrame) => void
   onVirtualCameraStatus: (listener: (status: VirtualCameraStatus) => void) => () => void
+  /** Freeze diagnostics: forward a renderer log entry to the main-process diagnostics.log. */
+  diagLog: (entry: { source: string; message: string; data?: Record<string, unknown> }) => void
 }
 
 export interface AppAudioSession {

@@ -1,12 +1,13 @@
 import { Check, Clock3, FolderOpen, HardDrive, Radio, Save, Square, TriangleAlert } from 'lucide-react'
 import type { useProductionRecording } from '../hooks/useProductionRecording'
 import type { NativeEncoderId, RecordingFormat } from '../types/native'
+import { labelFor, recordingStateLabels } from '../lib/statusLabels'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { Slider } from './ui/slider'
 import { Switch } from './ui/switch'
 
 const time = (seconds: number) => [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map((value) => String(value).padStart(2, '0')).join(':')
-const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`
+const size = (bytes: number) => bytes >= 1_000_000_000 ? `${(bytes / 1_000_000_000).toFixed(2)} GB` : `${(bytes / 1_000_000).toFixed(1)} MB`
 
 type RecordingController = ReturnType<typeof useProductionRecording>
 
@@ -15,13 +16,14 @@ export function RecordingPanel({ controller, nativeAvailable, encoders }: { cont
   const patch = <K extends keyof typeof settings>(key: K, value: (typeof settings)[K]) => setSettings((current) => ({ ...current, [key]: value }))
   return <>
     <section className="property-section recording-panel">
-      <div className="panel-label"><span><Radio size={12} /> NATIVE RECORDING</span><span className={status.state === 'error' ? 'diagnostic-warn' : 'diagnostic-ok'}>{status.state === 'error' ? <TriangleAlert size={12} /> : <Check size={12} />}{status.state}</span></div>
+      <div className="panel-label"><span><Radio size={12} /> {nativeAvailable ? 'RECORDING' : 'BROWSER RECORDING'}</span><span className={status.state === 'error' ? 'diagnostic-warn' : 'diagnostic-ok'}>{status.state === 'error' ? <TriangleAlert size={12} /> : <Check size={12} />}{labelFor(recordingStateLabels, status.state)}</span></div>
+      {status.state === 'error' && status.message && <p className="recording-error"><TriangleAlert size={13} /> {status.message}</p>}
       <div className="recording-live-row"><div><b>{time(controller.recordingElapsed)}</b><span>{size(status.bytes)} · {settings.resolution.replace('x', ' × ')} · {settings.fps} FPS</span></div><button className={recording ? 'stop' : ''} disabled={busy} onClick={recording ? controller.stopRecording : controller.startRecording}>{recording ? <Square size={13} /> : <span className="record-dot" />}{recording ? status.state === 'stopping' ? 'Finalizing…' : 'Stop' : 'Record'}</button></div>
       {status.path && <button className="recording-path" title={status.path} onClick={() => void controller.revealRecording(status.path)}><FolderOpen size={12} /><span>{status.path}</span></button>}
       {!nativeAvailable && <p className="setting-note">Browser fallback saves a WebM download. Native MKV/FLV/MP4 recording is available in the Windows app.</p>}
     </section>
     <section className="property-section">
-      <div className="panel-label"><span>INDEPENDENT OUTPUT</span></div>
+      <div className="panel-label"><span>RECORDING SETTINGS</span></div>
       <label className="select-field"><span>Format</span><Select value={settings.format} disabled={recording} onValueChange={(format: RecordingFormat) => patch('format', format)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="mkv">MKV · crash-safe recommended</SelectItem><SelectItem value="flv">FLV · crash-safe compatible</SelectItem><SelectItem value="mp4">MP4 · finalized on clean stop</SelectItem></SelectContent></Select></label>
       <label className="select-field"><span>Resolution</span><Select value={settings.resolution} disabled={recording} onValueChange={(resolution: typeof settings.resolution) => patch('resolution', resolution)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{['3840x2160', '2560x1440', '1920x1080', '1280x720'].map((value) => <SelectItem key={value} value={value}>{value.replace('x', ' × ')}</SelectItem>)}</SelectContent></Select></label>
       <div className="range-heading"><span>Recording bitrate</span><b>{settings.bitrate} <small>Mbps</small></b></div><Slider disabled={recording} value={[settings.bitrate]} min={4} max={80} onValueChange={([value]) => patch('bitrate', value)} />

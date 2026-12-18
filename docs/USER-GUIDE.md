@@ -216,3 +216,4 @@ The token rotates every start and is never persisted.
 | Recorded video is choppy while gaming fullscreen | Update to 1.11.4+ — combines two fixes: the covered-window throttle (1.11.2) and a game-capture engine cap that limited gameplay to ~30 fps (1.11.4). On 1.11.1 and earlier, keep the Syrudas window visible (second monitor or beside a windowed game) while recording |
 | Recorded video smears or ghosts during fast motion | Update to 1.11.3+ — recordings now use quality-based encoding instead of a fixed streaming bitrate. On 1.11.2 and earlier, raise the recording bitrate to 40–60 Mbps |
 | OBS import layer in wrong place | Import assumes a 1920×1080 canvas; adjust scale after import |
+| App freezes or stops responding | Attach the freeze log when reporting it: `%APPDATA%\Syrudas\diagnostics.log` (it records main-loop stalls, renderer heartbeats, encoder and game-capture flow, and display changes; one previous session is kept as `diagnostics-prev.log`) |

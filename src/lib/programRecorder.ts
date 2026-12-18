@@ -1,4 +1,5 @@
 import type { EncoderSettings } from '../types/studio'
+import { mirrorCanvas, type CanvasMirror } from './canvasMirror.ts'
 
 export interface ProgramRecorder {
   recorder: MediaRecorder
@@ -13,9 +14,12 @@ export function createProgramRecorder(
   onError: (message: string) => void,
 ): ProgramRecorder {
   const [width, height] = settings.resolution.split('x').map(Number)
-  canvas.width = width
-  canvas.height = height
-  const stream = canvas.captureStream(settings.fps)
+  // Capture a resized mirror instead of mutating the shared program canvas —
+  // it may already be feeding a live stream at a different resolution.
+  const mirror: CanvasMirror = width === canvas.width && height === canvas.height
+    ? { canvas, stop: () => {} }
+    : mirrorCanvas(canvas, width, height)
+  const stream = mirror.canvas.captureStream(settings.fps)
   audioStream?.getAudioTracks().forEach((track) => stream.addTrack(track))
   const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
     .find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
@@ -39,6 +43,7 @@ export function createProgramRecorder(
           settled = true
           clearTimeout(timeout)
           stream.getVideoTracks().forEach((track) => track.stop())
+          mirror.stop()
           resolve()
         }
         const timeout = window.setTimeout(finish, 5000)

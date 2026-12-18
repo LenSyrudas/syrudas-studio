@@ -17,6 +17,7 @@ import { AudioMixer } from './components/AudioMixer'
 import { LayerEffects } from './components/LayerEffects'
 import { ProductionDiagnostics } from './components/ProductionDiagnostics'
 import { HotkeyDialog } from './components/HotkeyDialog'
+import { hotkeyLabels } from './lib/hotkeyLabels'
 import { RecordingPanel } from './components/RecordingPanel'
 import { PlatformPanel } from './components/PlatformPanel'
 import { ThemePacks } from './components/ThemePacks'
@@ -30,7 +31,8 @@ import { useBrowserSources } from './hooks/useBrowserSources'
 import { useGameCapture } from './hooks/useGameCapture'
 import { useAppAudio } from './hooks/useAppAudio'
 import { useVirtualCamera } from './hooks/useVirtualCamera'
-import { destinationHealthLabel } from './destinationHealth'
+import { destinationHealthLabel, formatBitrate } from './destinationHealth'
+import { labelFor, streamStateLabels } from './lib/statusLabels'
 import { clampToPlatformProfile, getCompatibilityIssues, getPlatformProfile } from './platformProfiles'
 import { effectiveEncoder, multitrackLadder, normalizeAudioOverride } from './encoderGroups'
 import { applyPreset as applyOutputPreset, describePreset, snapshotPreset } from './outputPresets'
@@ -177,9 +179,9 @@ function App() {
     if (!native.nativeLive) return
     for (const destination of mainDestinations) {
       const mix = normalizeAudioOverride(destination.audioOverride)
-      if (mix) resolveAudioMix(mix)
+      if (mix) resolveAudioMix(mix, native.audioMixKeys[destination.id])
     }
-  }, [mainDestinations, native.nativeLive, resolveAudioMix])
+  }, [mainDestinations, native.nativeLive, native.audioMixKeys, resolveAudioMix])
 
   const takeTransition = (id = studio.activeSceneId) => {
     if (id === programSceneId || transitioning) return
@@ -565,7 +567,7 @@ function App() {
   useEffect(() => {
     localStorage.setItem('emit-hotkeys', JSON.stringify(hotkeys))
     void window.syrudasNative?.updateHotkeys(hotkeys).then((result) => {
-      if (!result.ok) toast.error(`Some shortcuts are already used by another application: ${result.failures?.join(', ')}`)
+      if (!result.ok) toast.error(`Some shortcuts are already used by another application: ${result.failures?.map((action) => hotkeyLabels[action] ?? action).join(', ')}`)
     })
   }, [hotkeys])
   useEffect(() => {
@@ -577,8 +579,10 @@ function App() {
       } else if (action === 'transition') takeTransition()
       else if (action === 'record') { if (studio.recording) studio.stopRecording(); else studio.startRecording() }
       else if (action === 'mute') {
-        const microphoneSource = studio.sources.find((source) => source.id === 'mic-1')
-        if (microphoneSource) studio.updateSource('mic-1', { muted: !microphoneSource.muted })
+        // The hotkey targets "the" microphone: prefer the connected mic source
+        // (device-picked mics are not always mic-1).
+        const microphoneSource = studio.sources.find((source) => source.type === 'microphone' && source.status === 'connected') ?? studio.sources.find((source) => source.id === 'mic-1')
+        if (microphoneSource) studio.updateSource(microphoneSource.id, { muted: !microphoneSource.muted })
       } else if (action === 'stream') {
         if (native.nativeLive) void endNativeStream()
         else setMultiOpen(true)
@@ -670,7 +674,7 @@ function App() {
             </div>
           ) : (
             <div className="empty-recordings">
-              <div className="empty-icon"><FileVideo size={34} /></div><h2>Nothing on the timeline yet</h2>
+              <div className="empty-icon"><FileVideo size={34} /></div><h2>No recordings yet</h2>
               <p>Record your program canvas and your finished files will appear here, ready to download.</p>
               <button className="primary-action" onClick={recordFromLibrary}><Video size={16} /> Start your first recording</button>
             </div>
@@ -822,7 +826,7 @@ function App() {
                   onUpdate={(id, patch) => vertical.updateLayer(id, patch)} onBeginChange={() => undefined} onEndChange={() => undefined}
                   onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                   chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
-                  gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
+                  gameFrames={gameCapture.frames}
                 /></div>
               </div>
             ) : (
@@ -834,7 +838,7 @@ function App() {
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange}
                 onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                 chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
-                gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
+                gameFrames={gameCapture.frames}
               /></div>}
               <div className="program-stage" ref={stageRef}>{studioMode && <div className="stage-pane-label"><span className="program-dot" /> PROGRAM <b>{programScene.name}</b></div>}<StudioCanvas
                 canvasRef={canvasRef} scene={studioMode ? programScene : studio.activeScene} sources={studio.sources} encoder={studio.encoder}
@@ -842,7 +846,7 @@ function App() {
                 onUpdate={studio.updateLayer} onBeginChange={studio.beginLayerChange} onEndChange={studio.endLayerChange} statsRef={renderStatsRef}
                 onLayerAction={canvasLayerAction} onAddLayer={canvasAddLayer}
                 chatMessages={platforms.messages} alerts={platforms.displayedAlerts} browserFrames={browserSources.frames}
-                gameFrames={gameCapture.frames} gameStatuses={gameCapture.statuses}
+                gameFrames={gameCapture.frames}
               /></div>
             </div>
             )}
@@ -965,7 +969,7 @@ function App() {
                     <PanelLabel>VIDEO</PanelLabel>
                     <label className="select-field"><span>Resolution</span><Select value={studio.encoder.resolution} onValueChange={(value: EncoderSettings['resolution']) => studio.setEncoder((current) => ({ ...current, resolution: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="3840x2160">3840 × 2160 · 4K</SelectItem><SelectItem value="2560x1440">2560 × 1440 · QHD</SelectItem><SelectItem value="1920x1080">1920 × 1080 · Full HD</SelectItem><SelectItem value="1280x720">1280 × 720 · HD</SelectItem></SelectContent></Select></label>
                     <FieldRow label="Frame rate"><div className="segment-control">{([30, 60] as const).map((fps) => <button key={fps} className={studio.encoder.fps === fps ? 'active' : ''} onClick={() => studio.setEncoder((current) => ({ ...current, fps }))}>{fps} FPS</button>)}</div></FieldRow>
-                    <FieldRow label="Recording codec"><div className="codec-control">{(['AV1', 'VP9', 'H.264'] as const).map((codec) => <button key={codec} className={studio.encoder.codec === codec ? 'active' : ''} onClick={() => studio.setEncoder((current) => ({ ...current, codec }))}>{codec}</button>)}</div></FieldRow>
+                    <FieldRow label="Recording format"><span className="encoder-selection-note">Chosen in the Record tab — native MKV, FLV, or MP4 in H.264/AAC; browser fallback records WebM</span></FieldRow>
                     <div className="range-heading"><span>Video bitrate</span><b>{studio.encoder.bitrate} <small>Mbps</small></b></div>
                     <Slider value={[studio.encoder.bitrate]} onValueChange={([value]) => studio.setEncoder((current) => ({ ...current, bitrate: value }))} min={4} max={80} step={1} />
                     <div className="range-labels"><span>4 Mbps</span><span>80 Mbps</span></div>
@@ -989,14 +993,14 @@ function App() {
                     <label className="select-field"><span>Profile</span><Select value={studio.encoder.profile ?? 'auto'} disabled={native.nativeLive || native.nativeBusy} onValueChange={(value) => studio.setEncoder((current) => ({ ...current, profile: value === 'auto' ? undefined : value as EncoderSettings['profile'] }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto · high</SelectItem><SelectItem value="baseline">Baseline</SelectItem><SelectItem value="main">Main</SelectItem><SelectItem value="high">High</SelectItem></SelectContent></Select></label>
                     <small className="encoder-selection-note">NVENC preset, tuning, and multipass apply to NVIDIA only; B-frames and profile apply to NVIDIA, AMD, and Intel. Leave on Auto unless you know your GPU headroom.</small>
                   </section>
-                  <section className="property-section encoder-summary"><div><span>MASTER OUTPUT</span><b>{studio.encoder.resolution.split('x')[1]}p{studio.encoder.fps}</b></div><div><span>PER DESTINATION</span><b>{studio.encoder.bitrate} Mbps</b></div><button className={studio.recording ? 'stop' : ''} disabled={studio.busy} onClick={studio.recording ? studio.stopRecording : studio.startRecording}>{studio.recording ? <Square size={14} /> : <span className="record-dot" />}{studio.recording ? 'Stop recording' : 'Start local recording'}</button><p>{native.nativeAvailable ? `Native streaming · ${native.nativeStatus.encoderName ?? 'Auto · NVIDIA / AMD / Intel'} · CBR · ${native.nativeStatus.keyframeInterval ?? studio.encoder.keyframeInterval}s keyframes · H.264 High / AAC.` : 'Final codec and hardware path depend on browser/device support.'}</p></section>
+                  <section className="property-section encoder-summary"><div><span>MASTER OUTPUT</span><b>{studio.encoder.resolution.split('x')[1]}p{studio.encoder.fps}</b></div><div><span>MASTER BITRATE</span><b>{studio.encoder.bitrate} Mbps</b></div><button className={studio.recording ? 'stop' : ''} disabled={studio.busy} onClick={studio.recording ? studio.stopRecording : studio.startRecording}>{studio.recording ? <Square size={14} /> : <span className="record-dot" />}{studio.recording ? 'Stop recording' : 'Start local recording'}</button><p>{native.nativeAvailable ? `Native streaming · ${native.nativeStatus.encoderName ?? 'Auto · NVIDIA / AMD / Intel'} · CBR · ${native.nativeStatus.keyframeInterval ?? studio.encoder.keyframeInterval}s keyframes · H.264 High / AAC.` : 'Final codec and hardware path depend on browser/device support.'}</p></section>
                   <ProductionDiagnostics status={native.nativeStatus} renderFps={renderFps} targetFps={studio.encoder.fps} audioChannels={studio.sources.filter((source) => source.stream?.getAudioTracks().length).length} connectedSources={studio.sources.filter((source) => source.status === 'connected').length} />
                 </>
               )}
 
               {rightTab === 'outputs' && (
                 <>
-                  <section className="property-section output-overview"><span>SIMULTANEOUS OUTPUTS</span><div><b>{mainDestinations.length}</b><small>main destinations enabled</small></div><p>One master composition. Every platform gets the same frame-perfect program.</p></section>
+                  <section className="property-section output-overview"><span>SIMULTANEOUS OUTPUTS</span><div><b>{studio.enabledDestinations.length}</b><small>destinations enabled · 16:9 + 9:16</small></div><p>One shared composition per canvas. A destination can also carry its own resolution, bitrate, and audio mix.</p></section>
                   <section className="property-section">
                     <PanelLabel action={<button className="text-action" onClick={() => setCustomOpen(true)}><Plus size={13} /> Custom</button>}>DESTINATIONS</PanelLabel>
                     <div className="destination-list">{studio.destinations.map((destination) => {
@@ -1009,7 +1013,7 @@ function App() {
                       return (
                         <div className={`destination-row ${destination.enabled ? 'enabled' : ''}`} data-health={health?.state} key={destination.id}>
                           <span className="platform-mark" style={{ color: destination.color }}>{destination.name.slice(0, 1)}</span>
-                          <div><b>{destination.name}</b> <span className={`canvas-badge ${isVerticalDestination ? 'vertical' : isBothDestination ? 'both' : ''}`}>{isVerticalDestination ? '9:16' : isBothDestination ? '16:9 + 9:16' : '16:9'}</span>{destination.enhancedBroadcasting && <span className="canvas-badge eb">EB</span>}{destination.audioOverride && <span className="canvas-badge mix">MIX</span>}<small className={health ? `destination-health ${health.state}` : ''}>{health ? destinationHealthLabel(health) : streamKeys[destination.id] ? 'Key ready for this session' : destination.handle}</small></div>
+                          <div><b>{destination.name}</b> <span className={`canvas-badge ${isVerticalDestination ? 'vertical' : isBothDestination ? 'both' : ''}`}>{isVerticalDestination ? '9:16' : isBothDestination ? '16:9 + 9:16' : '16:9'}</span>{destination.enhancedBroadcasting && <span className="canvas-badge eb" title="Twitch Enhanced Broadcasting — publishes a quality ladder to viewers">EB</span>}{destination.audioOverride && <span className="canvas-badge mix" title="This destination has its own audio mix">MIX</span>}<small className={health ? `destination-health ${health.state}` : ''}>{health ? destinationHealthLabel(health) : streamKeys[destination.id] ? 'Key ready for this session' : destination.handle}</small></div>
                           {canReconnect && <IconButton label={`Reconnect ${destination.name} now`} onClick={() => void (isVerticalDestination ? verticalStream.reconnectVerticalDestination(destination.id) : native.reconnectDestination(destination.id))}><RefreshCw size={14} /></IconButton>}
                           <IconButton label={`Configure ${destination.name}`} onClick={() => { setOutputSettings(destination); setStreamKey(streamKeys[destination.id] ?? '') }}><Settings2 size={14} /></IconButton>
                           <Switch checked={destination.enabled} disabled={native.nativeLive || native.nativeBusy || verticalStream.verticalLive || verticalStream.verticalBusy} onCheckedChange={(enabled) => studio.setDestinations((current) => current.map((item) => item.id === destination.id ? { ...item, enabled } : item))} />
@@ -1063,7 +1067,7 @@ function App() {
                         <Slider value={[verticalBitrate]} onValueChange={([value]) => setVerticalBitrate(value)} min={4} max={20} step={1} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} />
                         <label className="select-field"><span>Vertical GPU encoder</span><Select value={verticalEncoder.videoEncoder} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} onValueChange={(videoEncoder: EncoderSettings['videoEncoder']) => setVerticalEncoder((current) => ({ ...current, videoEncoder }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Auto{native.nativeInfo ? ` · ${native.nativeInfo.encoders.find((item) => item.id === native.nativeInfo?.recommended)?.name ?? 'no supported GPU found'}` : ' · detect GPU'}</SelectItem>{native.nativeInfo?.encoders.map((item) => <SelectItem key={item.id} value={item.id} disabled={!item.available}>{item.name}{item.available ? '' : ' · unavailable'}</SelectItem>)}</SelectContent></Select></label>
                         <label className="select-field"><span>Vertical quality preset</span><Select value={verticalEncoder.qualityPreset} disabled={verticalStream.verticalLive || verticalStream.verticalBusy} onValueChange={(qualityPreset: EncoderSettings['qualityPreset']) => setVerticalEncoder((current) => ({ ...current, qualityPreset }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="quality">Quality</SelectItem><SelectItem value="balanced">Balanced</SelectItem><SelectItem value="low-latency">Low latency</SelectItem></SelectContent></Select></label>
-                        <div className="vertical-track-summary"><span>{verticalDestinations.length} vertical destination{verticalDestinations.length === 1 ? '' : 's'} enabled</span><span>{verticalStream.verticalStatus.state === 'live' ? `${verticalStream.verticalStatus.fps ?? studio.encoder.fps} FPS · ${verticalStream.verticalStatus.bitrate ?? `${verticalBitrate} Mbps`}` : verticalStream.verticalStatus.message ?? 'Idle'}</span></div>
+                        <div className="vertical-track-summary"><span>{verticalDestinations.length} vertical destination{verticalDestinations.length === 1 ? '' : 's'} enabled</span><span>{verticalStream.verticalStatus.state === 'live' ? `${verticalStream.verticalStatus.fps ?? studio.encoder.fps} FPS · ${formatBitrate(verticalStream.verticalStatus.bitrate) || `${verticalBitrate} Mbps`}` : verticalStream.verticalStatus.message ?? 'Idle'}</span></div>
                         <button className={`output-preflight ${verticalStream.verticalLive ? 'is-live' : ''}`} disabled={verticalStream.verticalBusy} onClick={() => { setCanvasTrack('vertical'); void (verticalStream.verticalLive ? verticalStream.stopVertical() : goVerticalLive()) }}>
                           <Smartphone size={15} /> {verticalStream.verticalLive ? 'Stop vertical stream' : verticalStream.verticalBusy ? 'Working…' : 'Go live vertical'}
                         </button>
@@ -1086,8 +1090,8 @@ function App() {
                   />
                   <PlatformProfilePanel destinations={mainDestinations} encoder={studio.encoder} disabled={native.nativeLive || native.nativeBusy} onApply={applyEncodingProfile} />
                   <section className="property-section bandwidth-card"><div><Wifi size={16} /><span>UPLOAD BUDGET</span></div><b>{uploadRequired} <small>Mbps</small></b><p>Recommended stable upload: <strong>{Math.ceil(uploadRequired * 1.4)} Mbps</strong></p><div className="bandwidth-track"><i style={{ width: `${Math.min(100, uploadRequired / 1.2)}%` }} /></div><span>40% headroom included for a reliable stream.</span></section>
-                  {native.nativeLive ? <section className="property-section native-note is-live"><Radio size={19} /><div><h3>{healthyOutputs}/{mainDestinations.length} outputs healthy</h3><p>{native.nativeStatus.fps ?? studio.encoder.fps} FPS · {native.nativeStatus.bitrate ?? `${studio.encoder.bitrate} Mbps`} · {native.nativeStatus.speed ?? 1}× realtime</p></div></section> : <section className="property-section native-note"><MonitorUp size={19} /><div><h3>{native.nativeAvailable ? 'Native transport ready' : 'Native transport required'}</h3><p>{native.nativeAvailable ? 'One master encode · independent copy-only outputs · automatic per-destination recovery.' : 'This web studio records locally. Publishing to RTMP destinations requires the Windows app; no fake connection state is shown.'}</p></div></section>}
-                  <button className="output-preflight" onClick={() => setMultiOpen(true)}><Radio size={15} /> {native.nativeLive ? 'View live stream' : 'Open stream preflight'}</button>
+                  {native.nativeLive ? <section className="property-section native-note is-live"><Radio size={19} /><div><h3>{healthyOutputs}/{mainDestinations.length} outputs healthy</h3><p>{native.nativeStatus.fps ?? studio.encoder.fps} FPS · {formatBitrate(native.nativeStatus.bitrate) || `${studio.encoder.bitrate} Mbps`} · {native.nativeStatus.speed ?? 1}× realtime</p></div></section> : <section className="property-section native-note"><MonitorUp size={19} /><div><h3>{native.nativeAvailable ? 'Native transport ready' : 'Native transport required'}</h3><p>{native.nativeAvailable ? 'One master encode · independent copy-only outputs · automatic per-destination recovery.' : 'This web studio records locally. Publishing to RTMP destinations requires the Windows app; no fake connection state is shown.'}</p></div></section>}
+                  <button className="output-preflight" onClick={() => setMultiOpen(true)}><Radio size={15} /> {native.nativeLive ? 'View live stream' : 'Multistream preflight'}</button>
                 </>
               )}
             </div>
@@ -1095,7 +1099,7 @@ function App() {
         </main>
       )}
 
-      <footer className="statusbar"><div><span className={`status-live ${native.nativeLive ? 'is-live' : ''}`} /> {native.nativeAvailable ? `NATIVE ${native.nativeStatus.state.toUpperCase()}` : 'ENGINE READY'} <b>{native.nativeAvailable ? native.nativeInfo?.encoder : 'Local compositor'}</b></div><div><span>{native.nativeLive ? `${native.nativeStatus.streamCodec ?? 'H.264'} / AAC` : studio.encoder.codec}</span><span>{native.nativeStatus.fps ?? studio.encoder.fps} FPS</span><span>{native.nativeAvailable ? 'FFMPEG BUNDLED' : encoderSupport ? 'MEDIA ENCODER AVAILABLE' : 'MEDIA ENCODER UNAVAILABLE'}</span></div><button onClick={() => setHelpOpen(true)}><Keyboard size={12} /> Shortcuts</button></footer>
+      <footer className="statusbar"><div><span className={`status-live ${native.nativeLive ? 'is-live' : ''}`} /> {native.nativeAvailable ? `Native engine · ${labelFor(streamStateLabels, native.nativeStatus.state)}` : 'ENGINE READY'} <b>{native.nativeAvailable ? native.nativeInfo?.encoder : 'Local compositor'}</b>{native.nativeAvailable && native.nativeStatus.message && native.nativeStatus.state !== 'live' ? <small className="statusbar-detail" title={native.nativeStatus.message}>{native.nativeStatus.message}</small> : null}</div><div><span>{native.nativeStatus.streamCodec ?? 'H.264'} / AAC</span><span>{native.nativeStatus.fps ?? studio.encoder.fps} FPS</span><span>{native.nativeAvailable ? 'FFMPEG BUNDLED' : encoderSupport ? 'MEDIA ENCODER AVAILABLE' : 'MEDIA ENCODER UNAVAILABLE'}</span></div><button onClick={() => setHelpOpen(true)}><Keyboard size={12} /> Shortcuts</button></footer>
       <input ref={fileRef} className="hidden-input" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) addTrackImage(file); event.target.value = '' }} />
       <input ref={mediaFileRef} className="hidden-input" type="file" accept="video/*,audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void studio.addMedia(file); event.target.value = '' }} />
       <Toaster theme="dark" position="bottom-center" toastOptions={{ style: { background: '#181d1b', border: '1px solid #343c36', color: '#f1f4ef' } }} />
@@ -1160,7 +1164,7 @@ function App() {
             })}</div>
             <small className="setting-note">Silence sources on this platform only — mute music on Twitch while YouTube keeps it, or give one platform a quieter mix. Outputs with a custom mix get their own encode session (max 4 parallel); changes apply live while streaming.</small>
           </>)}</div>
-        )}{outputSettings && outputSettings.canvas === 'vertical' && <small className="setting-note">Vertical outputs share the 9:16 mix — route sources between the Main and 9:16 buses in the audio mixer.</small>}{outputSettings?.canvas === 'both' && <small className="setting-note">Goes live on both canvases at once — the horizontal encode uses the settings and audio mix above; the vertical encode uses the 9:16 track's own resolution, bitrate, and mix. Most platforms allow one active ingest per stream key, so both orientations to the same platform may need a second key issued by that platform.</small>}{outputSettings && outputSettings.canvas !== 'vertical' && (outputSettings.id === 'twitch' || /twitch\.tv/i.test(outputSettings.serverUrl)) && <div className="output-encoder-override"><div className="filter-toggle-row"><span>Twitch Enhanced Broadcasting</span><Switch checked={outputSettings.enhancedBroadcasting === true} onCheckedChange={(enhancedBroadcasting) => setOutputSettings((current) => current ? { ...current, enhancedBroadcasting: enhancedBroadcasting || undefined } : current)} /></div>{outputSettings.enhancedBroadcasting && <small className="setting-note">{native.nativeInfo?.multitrack ? `Ready — this session publishes ${multitrackLadder(effectiveEncoder(studio.encoder, outputSettings.encoderOverride)).map((track) => `${track.width}×${track.height}@${track.fps}`).join(' + ')} over one connection.` : 'The active FFmpeg build does not support Enhanced-RTMP multitrack (FFmpeg 8.0 or newer required — the bundled build qualifies). If you set the SYRUDAS_FFMPEG_PATH environment variable, point it at a current FFmpeg build, then restart Syrudas. Your Twitch account must also have Enhanced Broadcasting available.'} Viewers get quality options without waiting for Twitch transcoding.</small>}</div>}<div className="dialog-note"><Lock size={16} /><p>{streamKey ? 'Key ready for this session. No network request is made until Go live.' : 'No stream key entered. Syrudas never includes keys in local project storage.'}</p></div><DialogFooter><button className="secondary-action" onClick={() => { setOutputSettings(null); setStreamKey('') }}>Cancel</button><button className="primary-action" onClick={() => { if (outputSettings) { studio.setDestinations((current) => current.map((item) => item.id === outputSettings.id ? outputSettings : item)); setStreamKeys((current) => ({ ...current, [outputSettings.id]: streamKey })) } setOutputSettings(null); setStreamKey(''); toast.success('Output profile saved locally') }}>Save output profile</button></DialogFooter></DialogContent>
+        )}{outputSettings && outputSettings.canvas === 'vertical' && <small className="setting-note">Vertical outputs share the 9:16 mix — route sources between the Main and 9:16 buses in the audio mixer.</small>}{outputSettings?.canvas === 'both' && <small className="setting-note">Goes live on both canvases at once — the horizontal encode uses the settings and audio mix above; the vertical encode uses the 9:16 track's own resolution, bitrate, and mix. Most platforms allow one active ingest per stream key, so both orientations to the same platform may need a second key issued by that platform.</small>}{outputSettings && outputSettings.canvas !== 'vertical' && (outputSettings.id === 'twitch' || /twitch\.tv/i.test(outputSettings.serverUrl)) && <div className="output-encoder-override"><div className="filter-toggle-row"><span>Twitch Enhanced Broadcasting</span><Switch checked={outputSettings.enhancedBroadcasting === true} onCheckedChange={(enhancedBroadcasting) => setOutputSettings((current) => current ? { ...current, enhancedBroadcasting: enhancedBroadcasting || undefined } : current)} /></div>{outputSettings.enhancedBroadcasting && <small className="setting-note">{native.nativeInfo?.multitrack ? `Ready — this session publishes ${multitrackLadder(effectiveEncoder(studio.encoder, outputSettings.encoderOverride)).map((track) => `${track.width}×${track.height}@${track.fps}`).join(' + ')} over one connection.` : 'Enhanced-RTMP multitrack needs FFmpeg 8.0 or newer, and the build currently in use is older. If you set the SYRUDAS_FFMPEG_PATH environment variable, point it at a current FFmpeg build, then restart Syrudas. Your Twitch account must also have Enhanced Broadcasting available.'} Viewers get quality options without waiting for Twitch transcoding.</small>}</div>}<div className="dialog-note"><Lock size={16} /><p>{streamKey ? 'Key ready for this session. No network request is made until Go live.' : 'No stream key entered. Syrudas never includes keys in local project storage.'}</p></div><DialogFooter><button className="secondary-action" onClick={() => { setOutputSettings(null); setStreamKey('') }}>Cancel</button><button className="primary-action" onClick={() => { if (outputSettings) { studio.setDestinations((current) => current.map((item) => item.id === outputSettings.id ? outputSettings : item)); setStreamKeys((current) => ({ ...current, [outputSettings.id]: streamKey })) } setOutputSettings(null); setStreamKey(''); toast.success('Output profile saved locally') }}>Save output profile</button></DialogFooter></DialogContent>
       </Dialog>
     </div>
   )

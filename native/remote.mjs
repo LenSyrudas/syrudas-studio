@@ -223,6 +223,18 @@ class HttpError extends Error {
   }
 }
 
+/** SSE write that survives a dead socket: async stream errors must not crash the main process. */
+function writeEvent(client, payload) {
+  const response = client.response
+  if (!response || response.writableEnded || response.destroyed || !response.writable) return false
+  try {
+    response.write(payload)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function sendJson(response, status, payload, extraHeaders = {}) {
   response.writeHead(status, { 'Content-Type': 'application/json', ...extraHeaders })
   response.end(JSON.stringify(payload))
@@ -308,7 +320,7 @@ export class RemoteControlServer {
     const payload = `event: ${name}\ndata: ${JSON.stringify(data).slice(0, 4096)}\n\n`
     for (const client of this.eventClients) {
       if (client.filter.size && !client.filter.has(name)) continue
-      client.response.write(payload)
+      writeEvent(client, payload)
     }
   }
 
@@ -349,6 +361,9 @@ export class RemoteControlServer {
       const socket = response.socket
       socket.setTimeout(0) // Event streams stay open; heartbeats keep them alive.
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' })
+      // A dropped connection emits async 'error' on the response stream; an
+      // unhandled one throws in the main process.
+      response.on('error', () => {})
       response.write(`retry: 3000\nevent: connected\ndata: {"ok":true,"version":${API_VERSION}}\n\n`)
       const client = { socket, response, filter, statsTimer: null }
       if (statsSeconds >= 1) {
@@ -356,7 +371,7 @@ export class RemoteControlServer {
           try {
             const stats = await this.onCommand('stats.get', {})
             const payload = `event: stats\ndata: ${JSON.stringify(stats ?? {}).slice(0, 4096)}\n\n`
-            if (!filter.size || filter.has('stats')) response.write(payload)
+            if (!filter.size || filter.has('stats')) writeEvent(client, payload)
           } catch { /* The studio is busy; the next tick retries. */ }
         }, statsSeconds * 1000)
         client.statsTimer.unref?.()
@@ -477,7 +492,7 @@ export class RemoteControlServer {
   async start() {
     if (this.server) return { ok: true, url: this.url, token: this.token }
     this.token = randomBytes(32).toString('base64url')
-    this.server = http.createServer((request, response) => {
+    const server = http.createServer((request, response) => {
       response.setHeader('X-Content-Type-Options', 'nosniff')
       response.setHeader('Referrer-Policy', 'no-referrer')
       response.setHeader('Cache-Control', 'no-store')
@@ -486,13 +501,29 @@ export class RemoteControlServer {
         if (!response.socket?.destroyed && response.writable) response.end()
       })
     })
-    this.server.on('connection', (socket) => socket.setTimeout(15_000))
+    server.on('connection', (socket) => socket.setTimeout(15_000))
     this.heartbeat = setInterval(() => {
-      for (const client of this.eventClients) client.response.write(`: heartbeat ${Date.now()}\n\n`)
+      for (const client of this.eventClients) writeEvent(client, `: heartbeat ${Date.now()}\n\n`)
     }, SSE_HEARTBEAT_MS)
     this.heartbeat.unref?.()
-    await new Promise((resolve, reject) => { this.server.once('error', reject); this.server.listen(0, '127.0.0.1', resolve) })
-    const address = this.server.address()
+    try {
+      await new Promise((resolve, reject) => {
+        const onError = (error) => reject(error)
+        server.once('error', onError)
+        server.listen(0, '127.0.0.1', () => { server.off('error', onError); resolve() })
+      })
+    } catch (error) {
+      // A failed start must leave nothing behind — a stale this.server makes
+      // the next start() report success with an empty URL.
+      clearInterval(this.heartbeat)
+      this.heartbeat = null
+      server.close?.(() => {})
+      throw error
+    }
+    // Post-listen server errors must not become uncaught exceptions in main.
+    server.on('error', () => { /* listeners close over their own sockets */ })
+    this.server = server
+    const address = server.address()
     this.url = `http://127.0.0.1:${address.port}`
     return { ok: true, url: this.url, token: this.token }
   }

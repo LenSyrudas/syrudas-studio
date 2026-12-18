@@ -37,6 +37,8 @@ export function useAppAudio(sources: MediaSource[], updateSource: (id: string, p
       }).catch((error: unknown) => {
         started.current.delete(id)
         toast.error(error instanceof Error ? error.message : 'App audio capture could not start')
+        // Keep the mixer honest: nothing is actually being captured.
+        updateSource(id, { status: 'disconnected', detail: error instanceof Error ? error.message : 'Capture failed' })
       })
     }
   }, [signature, sources, updateSource])

@@ -62,6 +62,7 @@ export class NativeEncoder {
     this.process = null
     this.state = 'stopped'
     this.stopping = false
+    this.starting = false
     this.liveEmitted = false
     this.secrets = []
     this.lastLog = ''
@@ -122,7 +123,22 @@ export class NativeEncoder {
   }
 
   async start(config, onStatus) {
-    if (this.running) throw new Error('The native encoder is already running')
+    // The synchronous starting/running guard closes the race where two
+    // overlapping starts both pass `running` (that check is meaningless until
+    // state flips at spawn time) and the second spawn orphans a live FFmpeg.
+    if (this.running || this.starting) throw new Error('The native encoder is already running')
+    this.starting = true
+    try {
+      return await this.launchSession(config, onStatus)
+    } catch (error) {
+      if (!this.process && !activeStates.has(this.state)) this.state = 'stopped'
+      throw error
+    } finally {
+      this.starting = false
+    }
+  }
+
+  async launchSession(config, onStatus) {
     const allowFile = process.env.SYRUDAS_ENCODER_TEST === '1'
     const remoteDestinations = (config.destinations ?? []).slice(0, 8).map((item) => sanitizeDestination(item, allowFile))
     const local = config.localRecording
@@ -269,26 +285,43 @@ export class NativeEncoder {
       }
     })
     this.exitPromise = new Promise((resolve) => {
-      child.once('exit', (code, signal) => {
+      let settled = false
+      const finishExit = (code, signal, spawnError) => {
+        if (settled) return
+        settled = true
         void (async () => {
           const wasStopping = this.stopping
           const cleanExit = code === 0 || (wasStopping && signal === 'SIGTERM')
-          this.process = null
+          if (this.process === child) this.process = null
           this.state = cleanExit ? 'stopped' : 'error'
+          if (!cleanExit && multitrackTracks) {
+            const failure = spawnError ? this.redact(spawnError.message) : this.redact(this.lastLog.split('\n').filter(Boolean).slice(-1).join(' ') || `Encoder exited (${code ?? signal})`)
+            this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'offline', lastError: failure }))
+          }
           await this.outputManager?.stop()
           const recording = await this.finalizeRecording(cleanExit ? 'stopped' : 'error')
-          const detail = this.lastLog.split('\n').filter(Boolean).slice(-3).join(' ')
+          // Redact the assembled tail too: a stream key split across two
+          // stderr chunks escapes per-chunk redaction.
+          const detail = this.redact(this.lastLog.split('\n').filter(Boolean).slice(-3).join(' '))
           this.emitStatus({
             state: this.state,
             code,
             signal,
             recording,
-            message: cleanExit ? `${selected.name} stopped` : `${selected.name} exited (` + (code ?? signal) + ')' + (detail ? ': ' + detail : ''),
+            message: cleanExit
+              ? `${selected.name} stopped`
+              : spawnError
+                ? `${selected.name} could not start: ${this.redact(spawnError.message)}`
+                : `${selected.name} exited (` + (code ?? signal) + ')' + (detail ? ': ' + detail : ''),
           })
           this.secrets = []
           resolve()
         })()
-      })
+      }
+      child.once('exit', (code, signal) => finishExit(code, signal))
+      // spawn() failures emit 'error' and never 'exit' — settle there as well,
+      // otherwise stop() awaits exitPromise forever and the UI wedges.
+      child.once('error', (error) => finishExit(null, null, error))
     })
 
     child.stderr.on('data', (chunk) => {
@@ -296,11 +329,10 @@ export class NativeEncoder {
       this.lastLog = (this.lastLog + '\n' + text).slice(-6000)
     })
 
-    child.on('error', (error) => {
-      this.state = 'error'
-      if (multitrackTracks) this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'offline', lastError: error.message }))
-      this.emitStatus({ state: 'error', message: this.redact(error.message) })
-    })
+    // Writes to a pipe whose reader died fail asynchronously (EPIPE); with no
+    // listener that is an uncaught exception that kills the main process.
+    child.stdin.on('error', () => {})
+    child.stdio[3]?.on?.('error', () => {})
 
     this.outputManager?.start()
     try {
@@ -358,8 +390,10 @@ export class NativeEncoder {
     this.stopping = true
     this.state = 'stopping'
     this.emitStatus({ state: 'stopping', message: 'Stopping the master encoder and finalizing outputs' })
-    child.stdin.end()
-    child.stdio?.[3]?.end?.()
+    // end() can throw synchronously on an already-destroyed pipe — never let
+    // teardown itself fail the stop.
+    try { child.stdin.end() } catch { /* already closed */ }
+    try { child.stdio?.[3]?.end?.() } catch { /* already closed */ }
     const timeout = setTimeout(() => {
       if (this.process) this.process.kill('SIGTERM')
     }, 5000)

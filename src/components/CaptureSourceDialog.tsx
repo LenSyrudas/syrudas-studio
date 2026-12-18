@@ -12,10 +12,10 @@ interface CaptureSourceDialogProps {
   devices: CaptureDevice[]
   onOpenChange: (open: boolean) => void
   onRefresh: () => Promise<unknown>
-  onConnectScreen: (id?: string, name?: string, kind?: 'screen' | 'window') => Promise<void>
-  onConnectCamera: (id?: string) => Promise<void>
-  onConnectAudio: (id?: string) => Promise<void>
-  onConnectGame: (title?: string, anyFullscreen?: boolean) => Promise<void>
+  onConnectScreen: (id?: string, name?: string, kind?: 'screen' | 'window') => Promise<boolean | void>
+  onConnectCamera: (id?: string) => Promise<boolean | void>
+  onConnectAudio: (id?: string) => Promise<boolean | void>
+  onConnectGame: (title?: string, anyFullscreen?: boolean) => Promise<boolean | void>
   onConnectAppAudio?: (session: { pid: number; name: string; exe: string }) => void
 }
 
@@ -27,6 +27,10 @@ const tabs: { id: CaptureTab; label: string; icon: typeof MonitorUp }[] = [
   { id: 'audio', label: 'Audio inputs', icon: Mic },
   { id: 'appaudio', label: 'App audio', icon: AudioLines },
 ]
+
+const emptyHeadings: Record<Exclude<CaptureTab, 'appaudio'>, string> = {
+  screen: 'No displays found', window: 'No windows found', game: 'No games found', camera: 'No cameras found', audio: 'No audio inputs found',
+}
 
 export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, onRefresh, onConnectScreen, onConnectCamera, onConnectAudio, onConnectGame, onConnectAppAudio }: CaptureSourceDialogProps) {
   const [tab, setTab] = useState<CaptureTab>(initialTab)
@@ -76,10 +80,14 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
   const connect = async (device: CaptureDevice) => {
     setBusyId(device.id)
     try {
-      if (tab === 'game') await onConnectGame(device.name)
-      else if (device.kind === 'camera') await onConnectCamera(device.id)
-      else if (device.kind === 'audio') await onConnectAudio(device.id)
-      else await onConnectScreen(device.id, device.name, device.kind)
+      let ok: boolean | void | undefined
+      if (tab === 'game') ok = await onConnectGame(device.name)
+      else if (device.kind === 'camera') ok = await onConnectCamera(device.id)
+      else if (device.kind === 'audio') ok = await onConnectAudio(device.id)
+      else ok = await onConnectScreen(device.id, device.name, device.kind)
+      // The dialog only closes on success — closing over a failed connect
+      // hid the error behind an "Available" list.
+      if (ok === false) return
       onOpenChange(false)
     } finally {
       setBusyId(null)
@@ -151,12 +159,12 @@ export function CaptureSourceDialog({ open, initialTab, devices, onOpenChange, o
                 ? <span className="capture-thumb"><img src={device.thumbnail} alt="" />{device.appIcon && <img className="capture-app-icon" src={device.appIcon} alt="" />}</span>
                 : <div className="capture-device-icon">{tab === 'camera' ? <Camera size={28} /> : tab === 'audio' ? <Mic size={28} /> : <MonitorUp size={28} />}</div>}
               <span>{device.name}</span>
-              <small>{busyId === device.id ? 'Connecting…' : tab === 'game' ? 'Game capture · works in fullscreen' : device.kind === 'window' ? 'Window capture · borderless for games' : device.kind === 'screen' ? 'Display + system audio' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
+              <small>{busyId === device.id ? 'Connecting…' : tab === 'game' ? 'Game capture · works in fullscreen' : device.kind === 'window' ? 'Window capture · borderless for games' : device.kind === 'screen' ? 'Display capture · system audio when available' : device.kind === 'camera' ? 'Video device' : 'Independent mixer channel'}</small>
             </button>
           ))}
         </div>
         {!loading && tab === 'appaudio' && !appSessions.length && <div className="capture-empty"><AudioLines size={28} /><h3>{appAudioSupported ? 'No apps with audio sessions' : 'Needs the Syrudas Windows app'}</h3><p>{appAudioSupported ? 'Start audio in the app you want to capture — a browser tab, Discord, Spotify — then refresh. An app appears here once Windows has seen it make (or prepare) sound.' : 'Per-app audio capture runs in the packaged Syrudas app on Windows 10 2004 or later.'}</p></div>}
-        {!loading && tab !== 'appaudio' && !visible.length && <div className="capture-empty"><MonitorUp size={28} /><h3>No {tab} sources found</h3><p>{tab === 'screen' || tab === 'window' ? 'Use the browser picker, or open Syrudas for Windows to select an exact source.' : 'Connect a device and grant permission, then refresh this list.'}</p>{(tab === 'screen' || tab === 'window') && <button className="primary-action" onClick={() => { void onConnectScreen(undefined, undefined, tab).then(() => onOpenChange(false)) }}>Open display picker</button>}</div>}
+        {!loading && tab !== 'appaudio' && !visible.length && <div className="capture-empty"><MonitorUp size={28} /><h3>{emptyHeadings[tab]}</h3><p>{tab === 'screen' || tab === 'window' ? 'Use the browser picker, or open Syrudas for Windows to select an exact source.' : 'Connect a device and grant permission, then refresh this list.'}</p>{(tab === 'screen' || tab === 'window') && <button className="primary-action" onClick={() => { void onConnectScreen(undefined, undefined, tab).then((ok) => { if (ok !== false) onOpenChange(false) }) }}>Open display picker</button>}</div>}
       </DialogContent>
     </Dialog>
   )

@@ -117,7 +117,7 @@ const validateSceneList = (rawScenes: unknown, label: string): { scenes: Scene[]
     const layers = scene.layers.map((rawLayer, index): StudioLayer => {
       if (!rawLayer || typeof rawLayer !== 'object') throw new Error(`Layer ${index + 1} in ${label} scene ${sceneIndex + 1} is invalid`)
       const layer = rawLayer as Record<string, unknown>
-      const allowed = ['camera', 'screen', 'text', 'image', 'chat', 'timer', 'shape', 'media', 'alert', 'browser']
+      const allowed = ['camera', 'screen', 'text', 'image', 'chat', 'timer', 'shape', 'media', 'alert', 'browser', 'game']
       if (!allowed.includes(String(layer.type))) throw new Error(`Layer ${index + 1} has an unsupported type`)
       const id = text(layer.id, `layer-${index}`, 120).replace(/[^a-zA-Z0-9_-]/g, '-')
       if (!id || layerIds.has(id)) throw new Error('Layer IDs must be unique within a scene')
@@ -137,6 +137,11 @@ const validateSceneList = (rawScenes: unknown, label: string): { scenes: Scene[]
         cropTop: finite(layer.cropTop, 0, 0, 45), cropRight: finite(layer.cropRight, 0, 0, 45), cropBottom: finite(layer.cropBottom, 0, 0, 45), cropLeft: finite(layer.cropLeft, 0, 0, 45),
         brightness: finite(layer.brightness, 100, 0, 200), contrast: finite(layer.contrast, 100, 0, 200), saturation: finite(layer.saturation, 100, 0, 200), hue: finite(layer.hue, 0, -180, 180), blur: finite(layer.blur, 0, 0, 30),
         chromaKey: layer.chromaKey === true, chromaColor: color(layer.chromaColor, '#00ff00'), chromaSimilarity: finite(layer.chromaSimilarity, 35, 0, 100), loop: layer.loop !== false,
+        // Game capture targeting survives export/import (OBS game_capture
+        // imports map into exactly these fields).
+        gameTitle: text(layer.gameTitle, '', 120) || undefined,
+        gameExe: text(layer.gameExe, '', 120) || undefined,
+        gameAnyFullscreen: layer.gameAnyFullscreen === true ? true : undefined,
       }
     })
     return { id, name: text(scene.name, `Scene ${sceneIndex + 1}`, 120), background: color(scene.background, '#111820'), backgroundImage: sourceUrl(scene.backgroundImage, 'image'), layers }
@@ -145,7 +150,7 @@ const validateSceneList = (rawScenes: unknown, label: string): { scenes: Scene[]
 }
 
 export function validateProject(raw: unknown): ProjectSnapshot {
-  if (!raw || typeof raw !== 'object') throw new Error('This file is not an Syrudas project')
+  if (!raw || typeof raw !== 'object') throw new Error('This file is not a Syrudas project')
   const value = raw as Record<string, unknown>
   if (value.format !== 'syrudas-project' || value.version !== 1) throw new Error('Unsupported project format or version')
   const { scenes, sceneIds } = validateSceneList(value.scenes, 'main')
@@ -194,7 +199,7 @@ export function createProject(input: ProjectInput): ProjectSnapshot {
   return validateProject({
     format: 'syrudas-project', version: 1, name: input.name, savedAt: new Date().toISOString(),
     scenes: input.scenes, activeSceneId: input.activeSceneId, encoder: input.encoder, destinations: input.destinations,
-    audio: input.sources.filter((source) => source.type === 'microphone' || source.type === 'audio' || source.type === 'app-audio').map(({ id, volume, muted, monitor, mixMain, mixVertical, filters }) => ({ id, volume, muted, monitor, mixMain, mixVertical, filters })),
+    audio: input.sources.filter((source) => source.type === 'microphone' || source.type === 'audio' || source.type === 'app-audio').map(({ id, volume, muted, monitor, mixMain, mixVertical, mixVod, filters }) => ({ id, volume, muted, monitor, mixMain, mixVertical, mixVod, filters })),
     ...(input.verticalScenes?.length ? { verticalScenes: input.verticalScenes, verticalActiveSceneId: input.verticalActiveSceneId } : {}),
     ...(input.rules?.length ? { rules: input.rules } : {}),
     ...(input.presets?.length ? { presets: input.presets } : {}),

@@ -93,7 +93,7 @@ export const defaultEncoder: EncoderSettings = {
 export const defaultDestinations: Destination[] = [
   { id: 'youtube', name: 'YouTube', handle: 'Primary channel', color: '#ff5d57', enabled: true, serverUrl: 'rtmp://a.rtmp.youtube.com/live2' },
   { id: 'twitch', name: 'Twitch', handle: 'Main channel', color: '#b69aff', enabled: true, serverUrl: 'rtmp://live.twitch.tv/app' },
-  { id: 'kick', name: 'Kick', handle: 'Creator channel', color: '#79ef9b', enabled: false, serverUrl: 'rtmp://fa723fc1b171.global-contribute.live-video.net/app' },
+  { id: 'kick', name: 'Kick', handle: 'Creator channel', color: '#79ef9b', enabled: false, serverUrl: '' },
   { id: 'tiktok', name: 'TikTok LIVE', handle: 'Live studio', color: '#71dfe5', enabled: false, serverUrl: 'rtmp://push.tiktokv.com/live', canvas: 'vertical' },
   { id: 'facebook', name: 'Facebook', handle: 'Page or profile', color: '#6ea8ff', enabled: false, serverUrl: 'rtmps://live-api-s.facebook.com:443/rtmp/' },
   // These platforms issue a per-account or per-event ingest URL in their own

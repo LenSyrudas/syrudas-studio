@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Activity, Check, Cpu, Database, TriangleAlert } from 'lucide-react'
 import type { NativeStatus } from '../types/native'
+import { formatBitrate } from '../destinationHealth'
+import { labelFor, streamStateLabels } from '../lib/statusLabels'
 
 interface ProductionDiagnosticsProps {
   status: NativeStatus
@@ -32,7 +34,7 @@ export function ProductionDiagnostics({ status, renderFps, targetFps, audioChann
     <div className="diagnostic-grid">
       <div><span>COMPOSITOR</span><b>{renderFps} FPS</b><small>Target {targetFps} FPS</small></div>
       <div><span>ENCODER</span><b>{status.fps ?? 0} FPS</b><small>{status.speed ?? 0}× realtime</small></div>
-      <div><span>OUTPUT</span><b>{status.bitrate ?? 'Idle'}</b><small>{status.state}</small></div>
+      <div><span>OUTPUT</span><b>{formatBitrate(status.bitrate) || 'Idle'}</b><small>{labelFor(streamStateLabels, status.state)}</small></div>
       <div><span>SOURCES</span><b>{connectedSources}</b><small>{audioChannels} audio channels</small></div>
     </div>
     <div className="diagnostic-detail"><Cpu size={12} /><span>{status.encoderName ?? 'Local compositor'}{memory ? ` · ${memory}` : ''}</span></div>

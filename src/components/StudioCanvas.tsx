@@ -26,7 +26,7 @@ interface StudioCanvasProps {
   browserFrames?: MutableRefObject<Map<string, BrowserFrame>>
   gameFrames?: MutableRefObject<Map<string, GameFrame>>
   /** Per-layer status text for game capture layers (empty string = live). */
-  gameStatuses?: Record<string, string>
+
   /** Logical coordinate space of the canvas. Defaults to landscape 1920×1080. */
   logicalWidth?: number
   logicalHeight?: number
@@ -73,7 +73,7 @@ function parseHex(color: string) {
   return [0, 2, 4].map((offset) => Number.parseInt(normalized.slice(offset, offset + 2), 16) || 0)
 }
 
-export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, onLayerAction, onAddLayer, statsRef, chatMessages = [], alerts = [], browserFrames, gameFrames, gameStatuses = {}, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
+export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayerId, showSafe, onSelect, onUpdate, onBeginChange, onEndChange, onLayerAction, onAddLayer, statsRef, chatMessages = [], alerts = [], browserFrames, gameFrames, logicalWidth = 1920, logicalHeight = 1080, outputResolution }: StudioCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const imagesRef = useRef(new Map<string, HTMLImageElement>())
   const videosRef = useRef(new Map<string, HTMLVideoElement>())
@@ -245,7 +245,11 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
           ctx.fillText('GAME CAPTURE', x + 28, y + 46, layer.width - 56)
           ctx.fillStyle = '#94a08d'
           ctx.font = '400 18px Manrope'
-          ctx.fillText(gameStatuses[layer.id] || (window.syrudasNative ? 'Hooking the game — frames appear here once it renders' : 'Game capture needs the Syrudas Windows app'), x + 28, y + 82, layer.width - 56)
+          // Never draw live capture status onto the canvas: it is the encoded
+          // program output, so raw errors (window titles, engine messages) end
+          // up in recordings and on stream. Failures surface as toasts and in
+          // the Sources panel instead.
+          ctx.fillText(window.syrudasNative ? 'Game capture — waiting for frames from the game' : 'Game capture needs the Syrudas Windows app', x + 28, y + 82, layer.width - 56)
         }
       } else if (layer.type === 'shape') {
         ctx.fillStyle = layer.backgroundColor ?? '#d9ff63'
@@ -394,7 +398,7 @@ export function StudioCanvas({ canvasRef, scene, sources, encoder, selectedLayer
     }
     render()
     return () => cancelAnimationFrame(animation)
-  }, [canvasRef, encoder.resolution, outputResolution, logicalWidth, logicalHeight, scene, sources, statsRef, chatMessages, alerts, browserFrames, gameFrames, gameStatuses])
+  }, [canvasRef, encoder.resolution, outputResolution, logicalWidth, logicalHeight, scene, sources, statsRef, chatMessages, alerts, browserFrames, gameFrames])
 
   const logicalPoint = (event: ReactPointerEvent) => {
     const rect = wrapRef.current!.getBoundingClientRect()

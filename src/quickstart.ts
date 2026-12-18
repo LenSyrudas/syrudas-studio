@@ -53,7 +53,7 @@ export const platformGuides: PlatformGuide[] = [
     id: 'kick',
     name: 'Kick',
     tagline: 'High quality · 1080p60',
-    keyHelp: 'Open your Kick Creator Dashboard → Settings → Stream Key → copy the key shown there.',
+    keyHelp: 'Open your Kick Creator Dashboard → Settings → Stream — copy the Stream URL and the stream key. Paste the URL into the Kick output settings in the Outputs tab first.',
     keyUrl: 'https://dashboard.kick.com',
     keyPlaceholder: 'Paste your Kick stream key',
     keyExample: 'sk_…',
@@ -186,7 +186,7 @@ export function buildReadiness(input: {
     },
     {
       id: 'key',
-      label: 'Stream key saved for this session',
+      label: 'Stream key kept in memory for this session',
       ok: enabled.length > 0 && keyed.length === enabled.length,
       hint: enabled.length && keyed.length === enabled.length ? undefined : 'Paste the key from your platform dashboard — it is kept in memory only, never saved to disk',
     },

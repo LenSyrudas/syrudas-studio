@@ -17,6 +17,9 @@ const STREAM_HEADER_BYTES = 16
 const STREAM_MAGIC = 0x4d435041 // "APCM"
 const STOP_TIMEOUT_MS = 3_000
 const MAX_CAPTURES = 6
+// One PCM packet should never approach this: 16 MB covers ~40 s of 48 kHz
+// stereo float32. Anything larger means the framing is corrupt.
+const MAX_PCM_BYTES = 16 * 1024 * 1024
 
 const appaudioDir = fileURLToPath(new URL('./appaudio', import.meta.url)).replace('app.asar', 'app.asar.unpacked')
 const helperExe = path.join(appaudioDir, 'bin', 'syrudas-appaudio.exe')
@@ -32,14 +35,18 @@ export function listAppAudioSessions() {
     const child = spawn(helperExe, ['--list'], { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     const done = (sessions, error) => resolve(error ? { ok: false, sessions: [], error } : { ok: true, sessions })
-    const timer = setTimeout(() => { child.kill(); done([], 'session enumeration timed out') }, 8000)
+    let settled = false
+    const finish = (...args) => { if (!settled) { settled = true; done(...args) } }
+    const timer = setTimeout(() => { child.kill(); finish([], 'session enumeration timed out') }, 8000)
     child.stdout.on('data', (chunk) => { out += chunk })
     child.stderr.resume()
-    child.on('exit', () => {
+    // 'close' (not 'exit') also waits for the stdout pipe to flush — 'exit' can
+    // race the final JSON chunk and parse a truncated document.
+    child.on('close', () => {
       clearTimeout(timer)
-      try { done(JSON.parse(out.trim() || '[]')) } catch { done([], 'session list was not valid JSON') }
+      try { finish(JSON.parse(out.trim() || '[]')) } catch { finish([], 'session list was not valid JSON') }
     })
-    child.on('error', (error) => { clearTimeout(timer); done([], error.message) })
+    child.on('error', (error) => { clearTimeout(timer); finish([], error.message) })
   })
 }
 
@@ -63,6 +70,8 @@ export class AppAudioManager {
     const session = { id, pid, child, stopping: false }
     this.captures.set(id, session)
     this.emitStatus(id, { state: 'starting' })
+    // EPIPE on a dead helper's stdin must not crash the main process.
+    child.stdin.on('error', () => {})
 
     let stdoutBuf = ''
     child.stdout.on('data', (chunk) => {
@@ -104,6 +113,12 @@ export class AppAudioManager {
         }
         if (buf.length < 4) return
         const payload = buf.readUInt32LE(0)
+        // Corrupt lengths must not grow the receive buffer without bound.
+        if (payload > MAX_PCM_BYTES) {
+          session.child.kill()
+          this.emitStatus(session.id, { state: 'error', message: 'audio stream desynchronized' })
+          return
+        }
         if (buf.length < 4 + payload) return
         if (payload > 0) {
           // Exact copy: a subarray would pin the receive buffer while the

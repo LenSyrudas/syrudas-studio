@@ -14,15 +14,23 @@ export function useBrowserSources(scenes: Scene[]) {
     const bridge = window.syrudasNative
     if (!bridge) return
     const next = new Map(scenes.flatMap((scene) => scene.layers.filter((layer) => layer.type === 'browser').map((layer) => [layer.id, layer.src ?? ''])))
-    desired.current = next
+    // Diff against the PREVIOUS desired set: iterating the freshly assigned
+    // map made the removal loop unreachable and leaked every deleted browser
+    // source (up to the native cap of 8) plus its ImageBitmap.
     for (const [id] of desired.current) {
       if (!next.has(id)) {
         void bridge.closeBrowserSource(`browser-${id}`)
-        desired.current.delete(id)
         frames.current.get(id)?.bitmap.close()
         frames.current.delete(id)
+        setErrors((current) => {
+          if (!(id in current)) return current
+          const rest = { ...current }
+          delete rest[id]
+          return rest
+        })
       }
     }
+    desired.current = next
     for (const [id, url] of next) {
       if (!url) continue
       void bridge.openBrowserSource({ id: `browser-${id}`, url }).then((result) => {

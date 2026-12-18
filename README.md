@@ -31,7 +31,7 @@ npm run dev:native
 
 ### First run: Quick setup
 
-On first launch the **Quick setup** wizard opens automatically (reopen it any time via the ✦ button in the top bar). In four short steps it connects a camera and microphone, lets you pick YouTube, Twitch, Kick, or a custom RTMP service with plain-language guidance on where to find the stream key, applies the platform's recommended video settings automatically, and finishes with a readiness checklist — camera, microphone, destination, stream key, and encoder compatibility — so new streamers know they are actually ready before pressing Multistream. Every step is skippable; keys stay in memory only.
+On first launch the **Quick setup** wizard opens automatically (reopen it any time via the ✦ button in the top bar). In a few short steps it connects a camera and microphone, lets you pick YouTube, Twitch, Kick, or a custom RTMP service with plain-language guidance on where to find the stream key, applies the platform's recommended video settings automatically, and finishes with a readiness checklist — camera, microphone, destination, stream key, and encoder compatibility — so new streamers know they are actually ready before pressing Multistream. Every step is skippable; keys stay in memory only.
 
 A separate **guided tour** (🎓 button in the top bar, or the link on the wizard's welcome step) walks the interface itself: twelve spotlight steps that highlight the real top bar, scene/source panels, canvas, mixer, and output controls with a short explanation of each. Steps whose panel is currently hidden are skipped automatically; Esc exits at any point.
 
@@ -53,7 +53,7 @@ Build the desktop installer (Start Menu entry, desktop shortcut, uninstaller, cu
 npm run dist:installer
 ```
 
-`npm run dist:all` builds both. The outputs are `Syrudas-<version>-Windows.exe` (portable) and `Syrudas-<version>-Setup.exe` (NSIS installer), written to the directory set by `build.directories.output` in `package.json` (bumped per release, e.g. `release-1.11.4/`); the current verified copies live in `release-1.11.4/`. FFmpeg is bundled; a separate FFmpeg installation is not required. A supported NVIDIA, AMD, or Intel GPU and a working vendor driver are required for native encoding. `win-unpacked/Syrudas.exe` inside the output directory is the unpacked build. `scripts/launch-packaged.cmd` clears inherited Electron environment variables before launching the unpacked executable. If a running Syrudas instance locks the output folder, append an alternate target, e.g. `node scripts/package.mjs --win nsis --out release-installer`.
+`npm run dist:all` builds both. The outputs are `Syrudas-<version>-Windows.exe` (portable) and `Syrudas-<version>-Setup.exe` (NSIS installer), written to the directory set by `build.directories.output` in `package.json` (bumped per release, e.g. `release-1.11.7/`); the current verified copies live in `release-1.11.7/`. FFmpeg is bundled; a separate FFmpeg installation is not required. A supported NVIDIA, AMD, or Intel GPU and a working vendor driver are required for native encoding. `win-unpacked/Syrudas.exe` inside the output directory is the unpacked build. `scripts/launch-packaged.cmd` clears inherited Electron environment variables before launching the unpacked executable. If a running Syrudas instance locks the output folder, append an alternate target, e.g. `node scripts/package.mjs --win nsis --out release-installer`.
 
 **Custom FFmpeg:** the bundled FFmpeg 9.1 supports every feature out of the box, including Twitch Enhanced Broadcasting and VOD audio tracks (both need FFmpeg 8.0+). To replace it with your own build, set the `SYRUDAS_FFMPEG_PATH` environment variable to a full path of an FFmpeg executable before launching Syrudas — entirely optional.
 
@@ -134,7 +134,7 @@ curl -N "$URL/api/v1/events?token=$TOKEN&events=stream.started,scene.changed&sta
 
 ## Outputs and recovery
 
-The Outputs panel ships presets for **eleven platforms** — YouTube, Twitch, Kick, TikTok LIVE, Facebook, LinkedIn Live, X (Twitter), Trovo, Rumble, Vimeo, and Mixcloud — plus custom RTMP/RTMPS destinations. YouTube, Twitch, Kick, TikTok, and Facebook have known ingest URLs built in; LinkedIn, X, Trovo, Rumble, Vimeo, and Mixcloud issue a per-account or per-event server URL in their own dashboards, so their presets start disabled with an empty URL — paste the URL from the platform into the output settings, then enable. Go-live preflight blocks any enabled destination that is missing its server URL and says exactly which one.
+The Outputs panel ships presets for **eleven platforms** — YouTube, Twitch, Kick, TikTok LIVE, Facebook, LinkedIn Live, X (Twitter), Trovo, Rumble, Vimeo, and Mixcloud — plus custom RTMP/RTMPS destinations. YouTube, Twitch, TikTok, and Facebook have known ingest URLs built in; Kick, LinkedIn, X, Trovo, Rumble, Vimeo, and Mixcloud issue a per-account or per-event server URL in their own dashboards, so their presets start disabled with an empty URL — paste the URL from the platform into the output settings, then enable. Go-live preflight blocks any enabled destination that is missing its server URL and says exactly which one.
 
 Configured compatibility profiles cover YouTube, Twitch, Kick, Facebook, and LinkedIn:
 

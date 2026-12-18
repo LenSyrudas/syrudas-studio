@@ -26,7 +26,15 @@ export function useRules(
   const [rules, setRulesState] = useState<StudioRule[]>(loadRules)
   const rulesRef = useRef(rules)
   const executionChain = useRef<Promise<void>>(Promise.resolve())
-  const chainDepth = useRef(0)
+  // Synchronous firing metadata: React state only updates after a render, so
+  // bursts of same-tick events (chat floods) all saw the pre-update snapshot
+  // and bypassed cooldowns / clobbered run counts.
+  const lastFiredAt = useRef(new Map<string, number>())
+  // True chain depth: incremented while a rule action runs, so an action that
+  // triggers more rules nests. (The old counter tracked queued work instead
+  // and silently dropped unrelated rules during any busy period.)
+  const actionDepth = useRef(0)
+  const loopWarnedAt = useRef(0)
   const intervalFiredAt = useRef(new Map<string, number>())
   const timeOfDayFiredFor = useRef(new Map<string, string>())
 
@@ -51,11 +59,14 @@ export function useRules(
     })
   }, [])
 
-  const runRule = useCallback(async (rule: StudioRule) => {
+  const runRule = useCallback(async (rule: StudioRule, depth: number) => {
     for (const action of rule.actions) {
       try {
         if (action.type === 'wait') await new Promise((resolve) => window.setTimeout(resolve, action.delayMs ?? 500))
-        else await executeAction(action)
+        else {
+          actionDepth.current = depth + 1
+          try { await executeAction(action) } finally { actionDepth.current = depth }
+        }
       } catch (error) {
         toast.error(`Rule “${rule.name}”: ${error instanceof Error ? error.message : 'an action failed'}`)
       }
@@ -63,17 +74,26 @@ export function useRules(
   }, [executeAction])
 
   const dispatch = useCallback((event: RuleEvent) => {
-    if (chainDepth.current >= MAX_CHAIN_DEPTH) return
+    const depth = actionDepth.current
+    if (depth >= MAX_CHAIN_DEPTH) {
+      // Really recursive chains only — and never silently.
+      if (event.at - loopWarnedAt.current > 60_000) {
+        loopWarnedAt.current = event.at
+        toast.warning('A rule chain ran too deep and was stopped — look for rules that trigger each other in a loop')
+      }
+      return
+    }
     const now = event.at
     for (const rule of rulesRef.current) {
-      if (!rule.enabled || !matchTrigger(rule, event) || cooldownActive(rule, now)) continue
+      const lastRunAt = Math.max(rule.lastRunAt ?? 0, lastFiredAt.current.get(rule.id) ?? 0)
+      if (!rule.enabled || !matchTrigger(rule, event) || cooldownActive({ ...rule, lastRunAt: lastRunAt || undefined }, now)) continue
       if (!evaluateConditions(rule, getSnapshot())) continue
+      lastFiredAt.current.set(rule.id, now)
+      setRulesState((current) => current.map((item) => item.id === rule.id ? { ...item, lastRunAt: now, runCount: item.runCount + 1 } : item))
       const fired = { ...rule, lastRunAt: now, runCount: rule.runCount + 1 }
-      setRulesState((current) => current.map((item) => item.id === rule.id ? fired : item))
-      chainDepth.current += 1
       executionChain.current = executionChain.current
-        .then(() => runRule(fired))
-        .finally(() => { chainDepth.current -= 1 })
+        .then(() => runRule(fired, depth))
+        .catch(() => { /* per-action errors are already reported */ })
     }
   }, [getSnapshot, runRule])
 

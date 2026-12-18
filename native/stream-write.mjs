@@ -1,6 +1,20 @@
 // Backpressure must not keep a capture session alive after its input closes.
+// A write into a pipe whose reader died fails asynchronously (EPIPE); streams
+// get one permanent swallow-handler so that cannot surface as an uncaught
+// exception in the main process. Callers that need the failure still see it:
+// the error listeners below reject the awaited write.
+const swallower = () => {}
+function guardStream(stream) {
+  if (stream && !stream.__syrudasErrorGuarded) {
+    stream.__syrudasErrorGuarded = true
+    stream.on('error', swallower)
+  }
+  return stream
+}
+
 export async function writeToStream(stream, buffer) {
   if (!stream || stream.destroyed || !stream.writable) throw new Error('The native encoder is not accepting frames')
+  guardStream(stream)
   if (stream.write(buffer)) return
   await new Promise((resolve, reject) => {
     const cleanup = () => {

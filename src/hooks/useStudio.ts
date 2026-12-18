@@ -100,37 +100,47 @@ export function useStudio() {
     return () => { window.clearTimeout(initial); navigator.mediaDevices.removeEventListener('devicechange', handleChange) }
   }, [refreshDevices])
 
-  const commitScenes = useCallback((next: Scene[] | ((current: Scene[]) => Scene[])) => {
-    setScenes((current) => {
-      setPast((items) => [...items.slice(-39), current])
-      setFuture([])
-      return typeof next === 'function' ? next(current) : next
-    })
+  // Scenes mutate through applyScenes only: it keeps scenesRef in sync
+  // synchronously so two commits in one tick compose, while setScenes itself
+  // stays pure — history is recorded outside React's updater, because
+  // StrictMode double-invokes updaters and would push duplicate undo entries.
+  const scenesRef = useRef(scenes)
+  const applyScenes = useCallback((next: Scene[] | ((current: Scene[]) => Scene[])) => {
+    const resolved = typeof next === 'function' ? next(scenesRef.current) : next
+    scenesRef.current = resolved
+    setScenes(resolved)
   }, [])
+
+  const commitScenes = useCallback((next: Scene[] | ((current: Scene[]) => Scene[])) => {
+    const before = scenesRef.current
+    setPast((items) => [...items.slice(-39), before])
+    setFuture([])
+    applyScenes(typeof next === 'function' ? next(before) : next)
+  }, [applyScenes])
 
   const undo = useCallback(() => {
     if (!past.length) return
     const previous = past[past.length - 1]
     setFuture((items) => [scenes, ...items])
-    setScenes(previous)
+    applyScenes(previous)
     setPast((items) => items.slice(0, -1))
-  }, [past, scenes])
+  }, [past, scenes, applyScenes])
 
   const redo = useCallback(() => {
     if (!future.length) return
     const next = future[0]
     setPast((items) => [...items, scenes])
-    setScenes(next)
+    applyScenes(next)
     setFuture((items) => items.slice(1))
-  }, [future, scenes])
+  }, [future, scenes, applyScenes])
 
   const updateLayer = useCallback((id: string, patch: Partial<StudioLayer>, transient = false) => {
     const update = (current: Scene[]) => current.map((scene) => scene.id === activeSceneId
       ? { ...scene, layers: scene.layers.map((layer) => layer.id === id ? { ...layer, ...patch } : layer) }
       : scene)
-    if (transient) setScenes(update)
+    if (transient) applyScenes(update)
     else commitScenes(update)
-  }, [activeSceneId, commitScenes])
+  }, [activeSceneId, applyScenes, commitScenes])
 
   const beginLayerChange = useCallback(() => { transientOrigin.current = scenes }, [scenes])
   const endLayerChange = useCallback(() => {
@@ -237,15 +247,23 @@ export function useStudio() {
     setSources((current) => current.some((item) => item.id === source.id)
       ? current.map((item) => item.id === source.id ? { ...item, ...source } : item)
       : [...current, source])
-    const layer = activeScene.layers.find((item) => item.type === kind && !sourcesRef.current.some((sourceItem) => sourceItem.id === item.sourceId && sourceItem.status === 'connected'))
+    // Reconnecting a device reuses its source id — rebind the layer already
+    // showing it instead of stacking a duplicate layer on the scene.
+    const bound = activeScene.layers.find((item) => item.sourceId === source.id)
+    const layer = bound ?? activeScene.layers.find((item) => item.type === kind && !sourcesRef.current.some((sourceItem) => sourceItem.id === item.sourceId && sourceItem.status === 'connected'))
     const layerId = layer?.id ?? addLayer(kind, { sourceId: source.id, ...(kind === 'screen' ? { x: 120, y: 100, width: 1320, height: 780 } : {}) })
-    if (layer) updateLayer(layer.id, { sourceId: source.id })
+    if (layer && layer.sourceId !== source.id) updateLayer(layer.id, { sourceId: source.id })
     setSelectedLayerId(layerId)
   }, [activeScene, addLayer, updateLayer])
 
-  const connectCamera = useCallback(async (deviceId?: string) => {
+  const connectCamera = useCallback(async (deviceId?: string): Promise<boolean> => {
     try {
-      const id = deviceId ? `camera-${uid()}` : 'camera-1'
+      // One source per physical device: reconnecting the same camera replaces
+      // its stream in place. The old code minted camera-<uid> per call and
+      // looked the previous stream up under the brand-new id — which can't
+      // exist yet — so every reconnect leaked a live getUserMedia source.
+      const existing = sourcesRef.current.find((source) => source.type === 'camera' && (deviceId ? source.deviceId === deviceId : source.id === 'camera-1'))
+      const id = existing?.id ?? (deviceId ? `camera-${uid()}` : 'camera-1')
       sourcesRef.current.find((source) => source.id === id)?.stream?.getTracks().forEach((track) => track.stop())
       const stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60, max: 60 } }, audio: false })
       const track = stream.getVideoTracks()[0]
@@ -255,23 +273,30 @@ export function useStudio() {
         toast.error('Camera disconnected. Reconnect the device to restore this source.')
       })
       toast.success('Camera connected to this scene')
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Camera permission was not granted')
+      return false
     }
   }, [attachVideoSource])
 
-  const connectScreen = useCallback(async (captureId?: string, name?: string, kind: 'screen' | 'window' = 'screen') => {
+  const connectScreen = useCallback(async (captureId?: string, name?: string, kind: 'screen' | 'window' = 'screen'): Promise<boolean> => {
     try {
       if (window.syrudasNative && captureId) await window.syrudasNative.selectCaptureSource(captureId)
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 } }, audio: kind === 'screen' })
-      const id = captureId ? `${kind}-${uid()}` : 'screen-1'
+      // Same device picked again replaces its source instead of duplicating it.
+      const existing = captureId ? sourcesRef.current.find((source) => source.captureId === captureId && source.type === kind) : undefined
+      const id = existing?.id ?? (captureId ? `${kind}-${uid()}` : 'screen-1')
+      existing?.stream?.getVideoTracks().forEach((track) => track.stop())
       const track = stream.getVideoTracks()[0]
       const sourceName = name || track?.label || (kind === 'window' ? 'Window capture' : 'Display capture')
       attachVideoSource({ ...makeSource(id, sourceName, kind, `${sourceName} • ${track?.getSettings().width ?? 'live'}×${track?.getSettings().height ?? ''}`), stream, captureId, status: 'connected' }, 'screen')
       track?.addEventListener('ended', () => setSources((current) => current.map((source) => source.id === id ? { ...source, status: 'disconnected', stream: undefined, detail: 'Capture ended' } : source)))
       toast.success(`${kind === 'window' ? 'Window' : 'Display'} capture added`)
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Screen capture was not started')
+      return false
     }
   }, [attachVideoSource])
 
@@ -288,11 +313,13 @@ export function useStudio() {
     toast.success(anyFullscreen ? 'Game capture will hook the next fullscreen game' : `Game capture hooking "${title}"`)
   }, [addLayer])
 
-  const connectMicrophone = useCallback(async (deviceId?: string) => {
+  const connectMicrophone = useCallback(async (deviceId?: string): Promise<boolean> => {
     try {
-      const id = deviceId ? `mic-${uid()}` : 'mic-1'
-      const existing = sourcesRef.current.find((source) => source.id === id)
-      existing?.stream?.getTracks().forEach((track) => track.stop())
+      // One source per physical device (see connectCamera): reconnecting
+      // replaces the stream in place rather than leaking a new one.
+      const existing = sourcesRef.current.find((source) => source.type === 'microphone' && (deviceId ? source.deviceId === deviceId : source.id === 'mic-1'))
+      const id = existing?.id ?? (deviceId ? `mic-${uid()}` : 'mic-1')
+      sourcesRef.current.find((source) => source.id === id)?.stream?.getTracks().forEach((track) => track.stop())
       const filters = existing?.filters ?? defaultAudioFilters
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: filters.echoCancellation, noiseSuppression: filters.noiseSuppression, autoGainControl: filters.autoGainControl, channelCount: 2 } })
       const track = stream.getAudioTracks()[0]
@@ -304,8 +331,10 @@ export function useStudio() {
         toast.error('Microphone disconnected. Reconnect the device to restore audio.')
       })
       toast.success('Audio input added to the mixer')
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Microphone permission was not granted')
+      return false
     }
   }, [])
 
@@ -449,10 +478,10 @@ export function useStudio() {
 
   /** Patch a layer by id in every main-canvas scene — used by automation rules; bypasses undo history. */
   const patchLayerEverywhere = useCallback((layerId: string, patch: Partial<StudioLayer>) => {
-    setScenes((current) => current.map((scene) => scene.layers.some((layer) => layer.id === layerId)
+    applyScenes((current) => current.map((scene) => scene.layers.some((layer) => layer.id === layerId)
       ? { ...scene, layers: scene.layers.map((layer) => layer.id === layerId ? { ...layer, ...patch } : layer) }
       : scene))
-  }, [])
+  }, [applyScenes])
 
   const addExtensionLayers = useCallback((extensionId: string, layers: StudioLayer[]) => {
     commitScenes((current) => current.map((scene) => scene.id === activeSceneId ? { ...scene, layers: [...scene.layers.filter((layer) => !layer.id.startsWith(`extension-${extensionId}-`)), ...layers] } : scene))
@@ -468,8 +497,8 @@ export function useStudio() {
   const getVodAudioStream = useCallback(() => mixer.getVodStream(), [mixer])
 
   /** Create or live-update a custom per-platform mix bus and return its stream. */
-  const resolveAudioMix = useCallback((mix: { volume: number; mutedSources: string[] }) => {
-    const id = `mix-${mix.volume}-${[...mix.mutedSources].sort().join('.')}`
+  const resolveAudioMix = useCallback((mix: { volume: number; mutedSources: string[] }, key?: string) => {
+    const id = `mix-${key ?? `${mix.volume}-${[...mix.mutedSources].sort().join('.')}`}`
     mixer.setCustomMix(id, mix)
     return mixer.getCustomMixStream(id)
   }, [mixer])

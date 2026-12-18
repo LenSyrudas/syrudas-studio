@@ -15,6 +15,9 @@ import { fileURLToPath } from 'node:url'
 
 const HEADER_BYTES = 32
 const FRAME_MAGIC = 0x4652414d
+// Upper bound for one NV12 frame payload (8K NV12 ≈ 50 MB with pitch); a
+// corrupt header above this is treated as stream desynchronization.
+const MAX_FRAME_BYTES = 128 * 1024 * 1024
 const HOOK_TIMEOUT_MS = 20_000
 const STOP_TIMEOUT_MS = 3_000
 const MAX_CAPTURES = 2
@@ -55,6 +58,9 @@ export class GameCaptureManager {
     const session = { id, child, hooked: false, frames: 0, hookTimer: null, stopping: false }
     this.captures.set(id, session)
     this.emitStatus(id, { state: 'starting' })
+    // Writes to a dead helper's stdin fail asynchronously (EPIPE) — swallow
+    // instead of crashing the main process.
+    child.stdin.on('error', () => {})
 
     let stdoutBuf = ''
     child.stdout.on('data', (chunk) => {
@@ -98,8 +104,16 @@ export class GameCaptureManager {
     socket.on('connect', () => this.emitStatus(session.id, { state: 'pipe' }))
     socket.on('data', (chunk) => {
       buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+      // Parse every complete frame in this burst but forward only the
+      // NEWEST one. Frames are real-time previews: when the event loop
+      // falls behind (e.g. encoder contention on slower PCs), relaying
+      // hundreds of stale 3 MB frames per turn deepens the backlog until
+      // the main process wedges. Dropping stale frames keeps turns short
+      // and lets the loop recover automatically.
+      let newest = null
+      let parsed = 0
       for (;;) {
-        if (buf.length < HEADER_BYTES) return
+        if (buf.length < HEADER_BYTES) break
         if (buf.readUInt32LE(0) !== FRAME_MAGIC) {
           session.child.kill()
           this.emitStatus(session.id, { state: 'error', message: 'frame stream desynchronized' })
@@ -108,14 +122,24 @@ export class GameCaptureManager {
         const width = buf.readUInt32LE(4)
         const height = buf.readUInt32LE(8)
         const payload = Number(buf.readBigUInt64LE(24))
-        if (buf.length < HEADER_BYTES + payload) return
-        // Exact copy: a subarray would pin the (possibly much larger) receive
-        // buffer for as long as the renderer holds the frame.
-        const data = Buffer.from(buf.subarray(HEADER_BYTES, HEADER_BYTES + payload))
+        // Corrupt headers must not make the receive buffer grow without bound.
+        if (width < 1 || height < 1 || width > 7680 || height > 4320 || !Number.isSafeInteger(payload) || payload < 0 || payload > MAX_FRAME_BYTES) {
+          session.child.kill()
+          this.emitStatus(session.id, { state: 'error', message: 'frame stream desynchronized' })
+          return
+        }
+        if (buf.length < HEADER_BYTES + payload) break
+        newest = { width, height, slice: buf.subarray(HEADER_BYTES, HEADER_BYTES + payload) }
         buf = buf.subarray(HEADER_BYTES + payload)
-        session.frames++
-        this.onFrame({ id: session.id, width, height, data })
+        parsed++
       }
+      if (!parsed) return
+      session.frames += parsed
+      session.dropped = (session.dropped ?? 0) + (parsed - 1)
+      // Exact copy: a subarray would pin the (possibly much larger) receive
+      // buffer for as long as the renderer holds the frame.
+      const data = Buffer.from(newest.slice)
+      this.onFrame({ id: session.id, width: newest.width, height: newest.height, data })
     })
     socket.on('error', (err) => {
       if (err.code === 'ENOENT' && attempt < 100 && this.captures.has(session.id)) {

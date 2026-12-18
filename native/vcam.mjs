@@ -121,6 +121,8 @@ export class VirtualCameraManager {
     const session = { child, socket: null, pending: null, writing: false, frames: 0, stopping: false, width, height }
     this.session = session
     this.emitStatus({ state: 'starting' })
+    // EPIPE on a dead helper's stdin must not crash the main process.
+    child.stdin.on('error', () => {})
 
     let stdoutBuf = ''
     child.stdout.on('data', (chunk) => {
@@ -180,7 +182,11 @@ export class VirtualCameraManager {
     header.writeUInt32LE(width, 4)
     header.writeUInt32LE(height, 8)
     header.writeUInt32LE(fmt, 12)
-    header.writeBigUInt64LE(BigInt(Math.round(Number(frame?.timestamp) || Date.now() * 1e6)), 16)
+    // Date.now() * 1e6 overflows Number's safe integer range (lossy/garbled
+    // timestamps) — compute the microsecond fallback in BigInt.
+    const stamp = Number(frame?.timestamp)
+    const timestampUs = Number.isFinite(stamp) && stamp > 0 ? BigInt(Math.round(stamp)) : BigInt(Date.now()) * 1_000_000n
+    header.writeBigUInt64LE(timestampUs, 16)
     header.writeBigUInt64LE(BigInt(data.length), 24)
     if (session.writing) { session.pending = Buffer.concat([header, data]); return }
     session.writing = true

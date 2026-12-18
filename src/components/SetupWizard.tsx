@@ -23,10 +23,10 @@ interface SetupWizardProps {
 }
 
 /**
- * Guided first-run setup. Four short steps — camera, microphone, platform +
- * stream key, readiness — replace the encoder/platform guesswork that new
- * streamers struggle with in OBS-style apps. Everything can be skipped; the
- * full control surface stays one click away.
+ * Guided first-run setup. Five short steps — welcome, camera, microphone,
+ * platform + stream key, readiness — replace the encoder/platform guesswork
+ * that new streamers struggle with in OBS-style apps. Every step is skippable
+ * and reversible; the full control surface stays one click away.
  */
 export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamKeys, applyEncodingProfile, onStartTour }: SetupWizardProps) {
   const [step, setStep] = useState(0)
@@ -47,8 +47,10 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
 
   const cameras = studio.devices.filter((device) => device.kind === 'camera')
   const microphones = studio.devices.filter((device) => device.kind === 'audio')
-  const cameraConnected = studio.sources.some((source) => source.type === 'camera' && source.status === 'connected')
+  const cameraSource = studio.sources.find((source) => source.type === 'camera' && source.status === 'connected' && (!cameraId || source.deviceId === cameraId))
+  const cameraReady = studio.sources.some((source) => source.type === 'camera' && source.status === 'connected')
   const micSource = studio.sources.find((source) => source.type === 'microphone' && (micId ? source.deviceId === micId : source.status === 'connected'))
+  const micReady = studio.sources.some((source) => source.type === 'microphone' && source.status === 'connected')
   const micLevel = micSource ? Math.round(studio.audioLevels[micSource.id] ?? 0) : 0
   const guide = getPlatformGuide(platform)
   const keyCheck = validateStreamKey(platform, key)
@@ -86,8 +88,6 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
     onOpenChange(false)
   }
 
-  const canContinue = step !== 3 || (keyCheck.ok && customUrlOk)
-
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="emit-dialog wizard-dialog">
       <DialogHeader>
@@ -119,10 +119,10 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           </Select>
           <button className="secondary-action" onClick={() => void studio.refreshDevices()} aria-label="Refresh device list"><RefreshCw size={14} /></button>
         </div>
-        <button className="primary-action wizard-wide" disabled={busy || cameraConnected} onClick={() => { setBusy(true); void studio.connectCamera(cameraId || undefined).finally(() => setBusy(false)) }}>
-          {cameraConnected ? '✓ Camera connected' : busy ? 'Connecting…' : 'Connect camera'}
+        <button className="primary-action wizard-wide" disabled={busy} onClick={() => { setBusy(true); void studio.connectCamera(cameraId || undefined).finally(() => setBusy(false)) }}>
+          {busy ? 'Connecting…' : cameraSource ? '✓ Camera connected' : cameraReady ? 'Switch to this camera' : 'Connect camera'}
         </button>
-        {cameraConnected && <p className="wizard-ok">Your camera is live on the canvas. Drag its frame around once the wizard closes.</p>}
+        {cameraSource && <p className="wizard-ok">Your camera is showing on the canvas. Drag its frame around once the wizard closes.</p>}
       </div>}
 
       {step === 2 && <div className="wizard-step">
@@ -135,8 +135,8 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           </Select>
           <button className="secondary-action" onClick={() => void studio.refreshDevices()} aria-label="Refresh device list"><RefreshCw size={14} /></button>
         </div>
-        <button className="primary-action wizard-wide" disabled={busy || Boolean(micSource?.status === 'connected')} onClick={() => { setBusy(true); void studio.connectMicrophone(micId || undefined).finally(() => setBusy(false)) }}>
-          {micSource?.status === 'connected' ? '✓ Microphone connected' : busy ? 'Connecting…' : 'Connect microphone'}
+        <button className="primary-action wizard-wide" disabled={busy} onClick={() => { setBusy(true); void studio.connectMicrophone(micId || undefined).finally(() => setBusy(false)) }}>
+          {busy ? 'Connecting…' : micSource?.status === 'connected' ? '✓ Microphone connected' : micReady ? 'Switch to this microphone' : 'Connect microphone'}
         </button>
         {micSource?.status === 'connected' && <div className="wizard-meter-wrap"><div className="wizard-meter"><span style={{ width: `${Math.min(100, micLevel)}%` }} /></div><small>Say something — you should see this move.</small></div>}
       </div>}
@@ -156,7 +156,7 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           {key.trim() && keyCheck.warning && <p className="wizard-warn"><CircleAlert size={13} /> {keyCheck.warning}</p>}
           <div className="wizard-keyhelp"><p>{guide.keyHelp}</p>{guide.keyUrl && <button className="secondary-action" onClick={openGuide}><ExternalLink size={13} /> Open {guide.name} dashboard</button>}</div>
         </div>
-        <p className="wizard-note">The key stays in memory for this session only and is never written to a project file. Video settings for {guide.name} are applied automatically on the next step.</p>
+        <p className="wizard-note">The key stays in memory for this session only and is never written to a project file. Video settings for {guide.name} are applied automatically on the next step. No key handy? Skip this step — you can paste it in the Outputs tab whenever you like.</p>
       </div>}
 
       {step === 4 && <div className="wizard-step">
@@ -176,9 +176,9 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           ? <button className="secondary-action" onClick={dismiss}>I'll explore on my own</button>
           : <button className="secondary-action" onClick={() => setStep((current) => Math.max(0, current - 1))}><ChevronLeft size={14} /> Back</button>}
         <div className="wizard-nav-right">
-          {step > 0 && step < 4 && step !== 3 && <button className="secondary-action" onClick={() => setStep((current) => current + 1)}>Skip</button>}
+          {step > 0 && step < 4 && <button className="secondary-action" onClick={() => setStep((current) => current + 1)}>Skip this step</button>}
           {step < 4
-            ? <button className="primary-action" disabled={!canContinue} onClick={() => setStep((current) => current + 1)}>Continue <ChevronRight size={14} /></button>
+            ? <button className="primary-action" onClick={() => setStep((current) => current + 1)}>Continue <ChevronRight size={14} /></button>
             : <button className="primary-action" onClick={finish}>Finish setup</button>}
         </div>
       </div>

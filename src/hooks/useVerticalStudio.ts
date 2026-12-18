@@ -186,6 +186,7 @@ export function useVerticalStudio() {
   }, [activeSceneId])
 
   const restoreScenes = useCallback((next: Scene[], nextActiveId?: string) => {
+    if (!next.length) return
     setScenes(next)
     setActiveSceneId(next.some((scene) => scene.id === nextActiveId) ? nextActiveId! : next[0].id)
     setSelectedLayerId(null)

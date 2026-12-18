@@ -83,7 +83,6 @@ export class TwitchChatClient {
     this.socket = socket
     socket.setTimeout(15_000)
     socket.on('connect', () => {
-      this.attempt = 0
       socket.write('CAP REQ :twitch.tv/tags twitch.tv/commands\r\n')
       socket.write(`PASS oauth:${this.token}\r\n`)
       socket.write(`NICK ${this.login}\r\n`)
@@ -99,7 +98,12 @@ export class TwitchChatClient {
         if (event.type === 'ping') socket.write(`PONG :${event.value}\r\n`)
         if (event.type === 'message') this.onMessage?.(event.message)
         if (event.type === 'alert') { this.onMessage?.(event.message); this.onAlert?.(event.message) }
-        if (event.type === '366' || event.type === 'join') this.status('connected', `Reading #${this.channel} chat; sending and moderation are disabled`)
+        // Backoff resets only on real IRC registration — resetting on raw TCP
+        // connect turns a server that accepts-then-closes into a 2s retry loop.
+        if (event.type === '366' || event.type === 'join') {
+          this.attempt = 0
+          this.status('connected', `Reading #${this.channel} chat; sending and moderation are disabled`)
+        }
         if (event.type === 'notice' && /login authentication failed/i.test(event.text)) {
           this.active = false
           this.status('error', 'Twitch rejected the login. Use a user access token with chat:read scope for this account.')
@@ -293,7 +297,11 @@ export class YouTubeChatClient {
 
   sleep(ms) {
     return new Promise((resolve) => {
-      this.timer = setTimeout(resolve, ms)
+      // Stored so disconnect() can settle the suspended poll(): clearing the
+      // timer alone leaves the coroutine awaiting forever (one leaked
+      // closure per connect/disconnect cycle).
+      this.wake = resolve
+      this.timer = setTimeout(() => { this.wake = null; resolve() }, ms)
       this.timer.unref?.()
     })
   }
@@ -302,6 +310,9 @@ export class YouTubeChatClient {
     this.active = false
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    const wake = this.wake
+    this.wake = null
+    wake?.()
     this.token = ''
     this.chatId = ''
     this.pageToken = ''

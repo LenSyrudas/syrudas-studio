@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateProject } from '../src/project.ts'
+import { createProject, validateProject } from '../src/project.ts'
 import { importObsProject } from '../src/obsImport.ts'
 import { extensionLayers, parseExtension } from '../src/extensions.ts'
 
@@ -116,4 +116,26 @@ test('OBS any_fullscreen game capture follows whichever game is in front', () =>
     { name: 'Any', id: 'game_capture', settings: { mode: 'any_fullscreen' } },
   ] }, {})
   assert.equal(result.project.scenes[0].layers[0].gameAnyFullscreen, true)
+})
+test('game capture layers survive export and import with their targeting', () => {
+  const exported = createProject({
+    name: 'Game night', activeSceneId: 'main',
+    scenes: [{ id: 'main', name: 'Main', layers: [
+      { id: 'game', type: 'game', name: 'Game', x: 0, y: 0, width: 1920, height: 1080, gameTitle: 'My Game', gameExe: 'game.exe' },
+      { id: 'any', type: 'game', name: 'Any fullscreen', x: 0, y: 0, width: 1920, height: 1080, gameAnyFullscreen: true },
+    ] }],
+    encoder: project.encoder, destinations: project.destinations, sources: [],
+  })
+  const roundTripped = validateProject(exported)
+  assert.equal(roundTripped.scenes[0].layers[0].gameTitle, 'My Game')
+  assert.equal(roundTripped.scenes[0].layers[0].gameExe, 'game.exe')
+  assert.equal(roundTripped.scenes[0].layers[1].gameAnyFullscreen, true)
+})
+test('VOD-track exclusion survives export (mixVod is not silently reset)', () => {
+  const exported = createProject({
+    name: 'VOD mix', activeSceneId: 'main', scenes: project.scenes,
+    encoder: project.encoder, destinations: project.destinations,
+    sources: [{ id: 'music-1', type: 'audio', volume: 100, muted: false, monitor: false, mixMain: true, mixVertical: true, mixVod: false, filters: {} }],
+  })
+  assert.equal(exported.audio[0].mixVod, false)
 })

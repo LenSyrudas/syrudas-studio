@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, screen, session, shell } from 'electron'
 import path from 'node:path'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -12,6 +12,7 @@ import { AppAudioManager, appAudioAvailable, listAppAudioSessions } from './appa
 import { VirtualCameraManager, virtualCameraAvailable, virtualCameraInstalled, installVirtualCamera, uninstallVirtualCamera } from './vcam.mjs'
 import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
 import { RemoteControlServer } from './remote.mjs'
+import { diag, logSessionHeader, logDisplays, startMainWatchdog, flushDiagnostics } from './diagnostics.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const encoder = new NativeEncoder() // capability probing and engine info
@@ -34,6 +35,10 @@ const getStreamSession = (id, create = false) => {
 }
 const killStreamSessions = () => { for (const session of streamSessions.values()) session.kill() }
 const recordingEncoder = new NativeEncoder()
+// Diagnostics counters for the recording path (see native/diagnostics.mjs).
+let recChunkCount = 0
+let recSlowWrites = 0
+let recTailDumped = false
 const verticalEncoder = new NativeEncoder()
 const authorizedRecordingPaths = new Map()
 const pendingRemoteCommands = new Map()
@@ -76,7 +81,12 @@ const browserSources = new BrowserSourceManager(
 )
 const gameCaptures = new GameCaptureManager(
   (frame) => sendPlatform('syrudas:gamecap-frame', frame),
-  (status) => sendPlatform('syrudas:gamecap-status', status),
+  (status) => {
+    sendPlatform('syrudas:gamecap-status', status)
+    // Capture lifecycle to diagnostics.log so helper failures (e.g.
+    // obs_reset_video rc=-1) are visible in the same timeline as freezes.
+    diag('gamecap', `status id=${status.id} state=${status.state ?? '?'}${status.message ? ` msg=${String(status.message).slice(0, 200)}` : ''}`)
+  },
 )
 const appAudio = new AppAudioManager(
   (pcm) => sendPlatform('syrudas:appaudio-pcm', pcm),
@@ -120,6 +130,21 @@ function createWindow() {
   mainWindow.on('close', () => browserSources.dispose())
   mainWindow.on('closed', () => { mainWindow = null; killStreamSessions() })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Freeze diagnostics: log window moves/resizes (throttled) and renderer
+  // health events so a reproduce-and-send-log pass shows exactly what stalled.
+  let lastMoveLog = 0
+  const logWindowGeometry = (kind) => {
+    const now = Date.now()
+    if (now - lastMoveLog < 500 || !mainWindow || mainWindow.isDestroyed()) return
+    lastMoveLog = now
+    diag('window', kind, mainWindow.getBounds())
+  }
+  mainWindow.on('move', () => logWindowGeometry('move'))
+  mainWindow.on('resize', () => logWindowGeometry('resize'))
+  mainWindow.webContents.on('unresponsive', () => diag('renderer', 'WEBCONTENTS UNRESPONSIVE'))
+  mainWindow.webContents.on('responsive', () => diag('renderer', 'webcontents responsive again'))
+  mainWindow.webContents.on('render-process-gone', (_event, details) => diag('renderer', 'RENDER PROCESS GONE', { reason: details.reason, exitCode: details.exitCode }))
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => diag('renderer', 'PRELOAD ERROR', { preloadPath, error: String(error) }))
   mainWindow.loadFile(path.join(__dirname, '../dist/index.html'))
 }
 
@@ -175,12 +200,71 @@ else {
         callback({})
       }
     })
+    // Freeze diagnostics: session header, main-loop watchdog, GPU/child
+    // process events, display topology changes, and a 2 s sampler for
+    // recording chunk flow + game capture frame flow.
+    logSessionHeader()
+    startMainWatchdog()
+    app.on('gpu-process-crashed', (_event, killed) => diag('gpu', 'GPU PROCESS CRASHED', { killed }))
+    app.on('child-process-gone', (_event, details) => diag('process', 'CHILD PROCESS GONE', { type: details.type, reason: details.reason, exitCode: details.exitCode }))
+    screen.on('display-added', () => logDisplays('display-added'))
+    screen.on('display-removed', () => logDisplays('display-removed'))
+    screen.on('display-metrics-changed', (_event, display, changedMetrics) => logDisplays(`display-metrics-changed id=${display.id} metrics=${changedMetrics.join(',')}`))
+    let lastRecChunks = 0
+    const lastGameFrames = new Map()
+    const sampler = setInterval(() => {
+      try {
+        if (recChunkCount !== lastRecChunks) {
+          diag('encoder', `REC chunks +${recChunkCount - lastRecChunks} total=${recChunkCount} slowWrites=${recSlowWrites}`)
+          lastRecChunks = recChunkCount
+        }
+        for (const [id, capture] of gameCaptures.captures ?? []) {
+          const prev = lastGameFrames.get(id) ?? 0
+          if (capture.frames !== prev) diag('gamecap', `frames id=${id} +${capture.frames - prev} total=${capture.frames}${capture.dropped ? ` dropped=${capture.dropped}` : ''}`)
+          lastGameFrames.set(id, capture.frames)
+        }
+      } catch { /* ignore */ }
+    }, 2000)
+    sampler.unref?.()
     createWindow()
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
   })
 }
 
-app.on('before-quit', () => { killStreamSessions(); recordingEncoder.kill(); verticalEncoder.kill(); twitchChat.disconnect(); twitchAlerts.disconnect(); youtubeChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); virtualCamera.dispose(); void remote.stop(); for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing')); pendingRemoteCommands.clear() })
+// Graceful shutdown: stop() flushes FFmpeg's final metadata so recordings
+// (especially MP4) are valid files. kill() truncates them, so it is only the
+// bounded fallback when a stop wedges.
+const stopEncoder = (engine) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, 4000)
+  timer.unref?.()
+  Promise.resolve()
+    .then(() => (engine?.running ? engine.stop() : undefined))
+    .catch(() => {})
+    .then(() => { clearTimeout(timer); resolve() })
+})
+let quitting = false
+app.on('before-quit', (event) => {
+  if (quitting) return
+  quitting = true
+  event.preventDefault()
+  void (async () => {
+    await Promise.all([
+      ...[...streamSessions.values()].map(stopEncoder),
+      stopEncoder(recordingEncoder),
+      stopEncoder(verticalEncoder),
+    ])
+    streamSessions.clear()
+    killStreamSessions()
+    recordingEncoder.kill()
+    verticalEncoder.kill()
+    twitchChat.disconnect(); twitchAlerts.disconnect(); youtubeChat.disconnect(); browserSources.dispose(); gameCaptures.dispose(); appAudio.dispose(); virtualCamera.dispose(); void remote.stop()
+    for (const pending of pendingRemoteCommands.values()) pending.reject(new Error('Studio is closing'))
+    pendingRemoteCommands.clear()
+    diag('session', 'before-quit (clean shutdown)')
+    flushDiagnostics()
+    app.quit()
+  })()
+})
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 ipcMain.handle('syrudas:engine-info', async () => ({
@@ -271,10 +355,16 @@ function sanitizeStreamConfig(config) {
 }
 
 ipcMain.handle('syrudas:engine-start', async (_event, config) => {
+  const session = sessionName(config?.session)
   try {
-    const session = sessionName(config?.session)
     const engine = getStreamSession(session, true)
-    return await engine.start(sanitizeStreamConfig(config), (status) => sendStatus(status, session))
+    try {
+      return await engine.start(sanitizeStreamConfig(config), (status) => sendStatus(status, session))
+    } catch (error) {
+      // A failed start must not hold one of the four encoder slots hostage.
+      if (!engine.running && streamSessions.get(session) === engine) streamSessions.delete(session)
+      throw error
+    }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The native encoder could not start' }
   }
@@ -384,6 +474,10 @@ ipcMain.handle('syrudas:recording-start', async (_event, config) => {
     const filePath = authorizedRecordingPaths.get(token)
     if (!filePath) throw new Error('Choose a recording location with the native file picker')
     const format = ['mkv', 'flv', 'mp4'].includes(config?.format) ? config.format : 'mkv'
+    recChunkCount = 0
+    recSlowWrites = 0
+    recTailDumped = false
+    diag('recording', 'start', { resolution: config?.resolution, fps: config?.fps, bitrate: config?.bitrate, format, path: filePath })
     return await recordingEncoder.start({
       resolution: config?.resolution,
       fps: config?.fps,
@@ -401,6 +495,10 @@ ipcMain.handle('syrudas:recording-start', async (_event, config) => {
     }, (status) => {
       const file = status.recording
       sendRecordingStatus({ ...status, ...file, recording: file, state: file?.state === 'error' ? 'error' : status.state })
+      if ((status.state === 'error' || status.state === 'stopped') && !recTailDumped) {
+        recTailDumped = true
+        diag('encoder', `ffmpeg ${status.state} log tail`, recordingEncoder.lastLog?.split('\n').filter(Boolean).slice(-6).join(' | '))
+      }
     })
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The recording encoder could not start' }
@@ -408,8 +506,15 @@ ipcMain.handle('syrudas:recording-start', async (_event, config) => {
 })
 
 ipcMain.handle('syrudas:recording-chunk', async (_event, chunk) => {
+  const started = Date.now()
   try {
     await recordingEncoder.writeChunk(chunk)
+    const elapsed = Date.now() - started
+    recChunkCount += 1
+    if (elapsed > 250) {
+      recSlowWrites += 1
+      diag('encoder', `REC WRITE SLOW ${elapsed}ms (backpressure)`)
+    }
     return { ok: true }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Recording frame delivery failed' }
@@ -427,10 +532,19 @@ ipcMain.handle('syrudas:recording-vod-chunk', async (_event, chunk) => {
 
 ipcMain.handle('syrudas:recording-stop', async () => {
   try {
+    diag('recording', 'stop', { chunks: recChunkCount, slowWrites: recSlowWrites })
     return await recordingEncoder.stop()
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The recording could not be finalized' }
   }
+})
+
+// Renderer-side diagnostics (rAF watchdog, heartbeats, errors) land here and
+// are appended to the same diagnostics.log so main and renderer timelines line up.
+ipcMain.on('syrudas:diag', (_event, entry) => {
+  if (!entry || typeof entry.message !== 'string' || entry.message.length > 600) return
+  const source = String(entry.source ?? 'renderer').replace(/[^a-z-]/gi, '').slice(0, 24) || 'renderer'
+  diag(source, entry.message, entry.data)
 })
 
 ipcMain.handle('syrudas:recording-reveal', async (_event, requestedPath) => {
