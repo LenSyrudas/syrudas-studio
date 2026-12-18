@@ -1,7 +1,7 @@
 {
   "name": "syrudas",
   "private": true,
-  "version": "1.11.7",
+  "version": "1.12.0",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
   "author": "Len Syrudas",
   "license": "SEE LICENSE IN LICENSE",
@@ -102,7 +102,7 @@
     "productName": "Syrudas",
     "electronDist": "node_modules/electron/dist",
     "directories": {
-      "output": "release-1.11.7"
+      "output": "release-1.12.0"
     },
     "artifactName": "Syrudas-${version}-Windows.${ext}",
     "files": [
