@@ -68,12 +68,17 @@ Recommended for everyone. Update especially if:
 ## Upgrading
 
 1. Download from the **Syrudas Studio** Google Drive folder:
-   - `Syrudas-1.12.0-Setup.exe` (installer), or
-   - `Syrudas-1.12.0-Windows.exe` (portable)
+   - `Syrudas-1.12.0-Setup.exe` (installer, 168.4 MB), or
+   - `Syrudas-1.12.0-Windows.exe` (portable, 150.9 MB)
 2. Installer: run it — it installs over the previous version. Portable: replace your old exe.
 3. Your scenes, sources, destinations, rules, and settings are all preserved.
 
-SHA-256 checksums are published alongside the files in the download folder.
+## Checksums (SHA-256)
+
+```
+Syrudas-1.12.0-Setup.exe    ee1c6a135213d0dd23b261e4092bb126eeaeee868fa81fe8e5f7c053f16fe149
+Syrudas-1.12.0-Windows.exe  4583b924e8e483012214b4c64cf66235d1057cf7f0810b3c155192f967d275ce
+```
 
 ## Verification
 
