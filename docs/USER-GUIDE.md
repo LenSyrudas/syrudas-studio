@@ -210,8 +210,8 @@ The token rotates every start and is never persisted.
 | YouTube chat won't connect | Token expired — generate a fresh OAuth token with `youtube.readonly` |
 | Follower alerts error 401/403 | Token needs `moderator:read:followers` and must belong to the broadcaster account |
 | Game capture shows nothing | Start the game and wait a few seconds — the source names the window or game it is looking for. If it names the wrong one, re-pick the game from **Sources → Games** |
-| Game capture stops when the game switches to fullscreen or windowed | On 1.11.x, matching used the exact window title and games rename their window per display mode — update to 1.12.0 (matching now follows the game's program name, in both borderless and fullscreen) |
-| "Any fullscreen game" doesn't attach | On 1.11.x it only ever attached while the game itself was the front window — update to 1.12.0. On all versions, the game must actually cover a display |
+| Game capture stops when the game switches to fullscreen or windowed | On 1.12.0 and earlier, matching used the exact window title and games rename their window per display mode — update to 1.13.0 (matching now follows the game's program name, in both borderless and fullscreen) |
+| "Any fullscreen game" doesn't attach | On 1.12.0 and earlier it only ever attached while the game itself was the front window — update to 1.13.0. On all versions, the game must actually cover a display |
 | Twitch Enhanced Broadcasting unavailable | Works with the bundled FFmpeg out of the box — hover the toggle for the exact blocker; if you set `SYRUDAS_FFMPEG_PATH`, make sure it points to FFmpeg 8.0+ |
 | Recording corrupted after crash | Use MKV format — it survives process termination |
 | Recorded or streamed audio is static/noise | Update to 1.11.1+ — a mixer bug turned audio into noise on PCs whose Windows audio device runs at 44.1/96 kHz instead of 48 kHz |

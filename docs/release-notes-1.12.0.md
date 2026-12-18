@@ -1,5 +1,7 @@
 # Syrudas 1.12.0 — Release Notes
 
+*These notes describe the original 1.12.0 build (checksums below). Fixes for borderless/fullscreen game capture landed later the same day and ship as a separate release — see `release-notes-1.13.0.md`.*
+
 **Release date:** December 18, 2026
 **Type:** Reliability and clarity update
 
@@ -26,9 +28,6 @@ Nothing about your workflow changes: scenes, sources, destinations, rules, and s
 
 **Capture and media fixes.**
 
-- **Game capture now works for borderless and fullscreen games.** Matching used the exact window title saved when the source was created — but games rename their window when switching between windowed, borderless, and fullscreen ("… - 1920x1080", "… DX12" suffixes come and go), so capture went completely silent after a display-mode switch, in either mode. Syrudas now tolerates title changes in both directions, falls back to the game's program name (recorded automatically when you pick the game), and only needs the game window to exist — it does not have to be the front window.
-- **"Any fullscreen game" no longer requires the game to have focus.** The underlying engine only ever looked at the front window, so it silently never attached while you were in chat, a browser, or Syrudas itself — and re-checking the preview cured nothing. It now finds fullscreen games regardless of what is in front (preferring the front one), and follows the next game when the current one closes.
-- While it searches, the capture says exactly what it is looking for ("Looking for "My Game" — open the game and it attaches itself") instead of a bare "waiting".
 - Camera and microphone reconnects leaked a running capture each time (extra CPU, and devices stayed busy). Reconnecting now replaces the old capture in place.
 - Starting a recording or the virtual camera while live no longer resizes the program canvas under the running encode — that could flash black frames or corrupt the stream. The virtual camera also no longer leaves the whole program downscaled at 720p after it stops.
 - Deleted browser sources used to keep running off-screen (CPU, network, and a cap of 8 that broke new adds). They are closed properly now.
@@ -79,10 +78,10 @@ Recommended for everyone. Update especially if:
 ## Checksums (SHA-256)
 
 ```
-Syrudas-1.12.0-Setup.exe    1dc6baee9990f83dfc9b4b7910c44996234efae49bf1570c9fd457b90a048baa
-Syrudas-1.12.0-Windows.exe  a58ae39ba64832c4a6a77e1a9d9a4f16605d3c591a5497ee0c1cd98dfb6a4216
+Syrudas-1.12.0-Setup.exe    ee1c6a135213d0dd23b261e4092bb126eeaeee868fa81fe8e5f7c053f16fe149
+Syrudas-1.12.0-Windows.exe  4583b924e8e483012214b4c64cf66235d1057cf7f0810b3c155192f967d275ce
 ```
 
 ## Verification
 
-This release was verified with the full test battery: static analysis and type checks, 101 unit tests, the production integration suite (project round-trips including game layers and VOD routing, remote API contract, sandboxed browser sources, keyframe-aligned replay export), the native hardware suite — real NVENC encodes with strict decode, forced-destination-disconnect recovery, MKV/FLV/MP4 recording finalization, and simultaneous recording + streaming — and the complete game-capture matrix: windowed, borderless, and exclusive-fullscreen targets captured in both targeted and any-fullscreen modes, including window-title drift and program-name fallback cases. Sleep/wake, physical device removal, GPU reset, and other hardware/driver combinations remain untested territory.
+This release was verified with the full test battery: static analysis and type checks, 101 unit tests, the production integration suite (project round-trips including game layers and VOD routing, remote API contract, sandboxed browser sources, keyframe-aligned replay export), and the native hardware suite — real NVENC encodes with strict decode, forced-destination-disconnect recovery, MKV/FLV/MP4 recording finalization, and simultaneous recording + streaming. Sleep/wake, physical device removal, GPU reset, and other hardware/driver combinations remain untested territory.
