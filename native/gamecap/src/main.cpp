@@ -22,6 +22,7 @@
 #include <Psapi.h>
 #include <Shlwapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdarg>
@@ -366,9 +367,12 @@ BOOL CALLBACK scanEnumProc(HWND hwnd, LPARAM lp) {
     RECT rect;
     if (!GetWindowRect(hwnd, &rect)) return TRUE;
     long w = rect.right - rect.left, h = rect.bottom - rect.top;
-    if (w < 400 || h < 300) return TRUE;
+    // No size filter here on purpose: exclusive-fullscreen games minimize to
+    // tiny off-screen rects the moment another app takes focus, and that
+    // blind spot hid the real target from earlier diagnostics.
+    if (w <= 0 || h <= 0) return TRUE;
     search->total++;
-    if ((int)search->items.size() >= 12) return TRUE;
+    if ((int)search->items.size() >= 24) return TRUE;
     auto fn = internalGetWindowText();
     wchar_t title[256] = {};
     if (fn) fn(hwnd, title, 256);
@@ -390,19 +394,27 @@ BOOL CALLBACK scanEnumProc(HWND hwnd, LPARAM lp) {
         }
         CloseHandle(proc);
     }
-    char geo[64];
-    std::snprintf(geo, sizeof(geo), "%ldx%ld@%ld,%ld", w, h, rect.left, rect.top);
-    search->items.push_back("[" + encodeObsField(title) + "|" + exe + "|" + encodeObsField(cls) + "|" + geo + "]");
+    char geo[80];
+    bool iconic = IsIconic(hwnd) != 0;
+    std::snprintf(geo, sizeof(geo), "%ldx%ld@%ld,%ld%s", w, h, rect.left, rect.top,
+                  iconic ? " MINIMIZED" : "");
+    // Rank key: minimized windows (the hidden-game blind spot) lead, then big
+    // ones. The message budget favors whatever is most likely the target.
+    char rank = iconic ? '0' : (w >= 900 && h >= 500) ? '1' : '2';
+    search->items.push_back(std::string(1, rank) + "[" + encodeObsField(title) + "|" + exe + "|" + encodeObsField(cls) + "|" + geo + "]");
     return TRUE;
 }
 
 std::string describeVisibleWindows() {
     ScanSearch search;
     EnumWindows(scanEnumProc, reinterpret_cast<LPARAM>(&search));
+    std::sort(search.items.begin(), search.items.end());
     std::string out = "windows(" + std::to_string(search.total) + "):";
-    for (const auto& item : search.items) out += " " + item;
-    // Bounded: the message travels through status lines into the host log.
-    return out.size() > 460 ? out.substr(0, 460) + "..." : out;
+    for (const auto& item : search.items) {
+        if (out.size() > 460) break;
+        out += " " + item.substr(1);
+    }
+    return out;
 }
 
 class PipeFrames {
