@@ -274,18 +274,13 @@ bool findTargetWindow(const Options& opt, WindowMatch& out) {
 }
 
 // ---- Any-fullscreen discovery (focus independent) -------------------------
+
+// ---- Any-fullscreen discovery (focus independent) -------------------------
 // OBS's own any_fullscreen mode only ever inspects GetForegroundWindow(), so
 // it silently never attaches while another app has focus — chat, a browser,
 // or the studio itself. The probe below locates fullscreen game windows by
-// geometry using the same rule OBS uses to validate the foreground window
-// (the window covers its monitor within 2 px), preferring the foreground
-// window when it qualifies and then Z-order (topmost first).
-
-bool rectsNearlyEqual(const RECT& a, const RECT& b, long delta) {
-    return abs(a.left - b.left) <= delta && abs(a.right - b.right) <= delta &&
-           abs(a.top - b.top) <= delta && abs(a.bottom - b.bottom) <= delta;
-}
-
+// geometry regardless of focus (foreground still wins when it qualifies),
+// preferring the front window and then Z-order (topmost first).
 bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
     if (!IsWindowVisible(hwnd)) return false;
     DWORD pid = 0;
@@ -293,9 +288,10 @@ bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
     if (pid == GetCurrentProcessId()) return false;
     wchar_t className[256] = {};
     GetClassNameW(hwnd, className, 256);
-    // Desktop and shell windows cover monitors too.
+    // Desktop, shell, and hosted-UWP chrome windows cover monitors too.
     if (!_wcsicmp(className, L"Progman") || !_wcsicmp(className, L"WorkerW") ||
-        !_wcsicmp(className, L"Shell_TrayWnd") || !_wcsicmp(className, L"Windows.UI.CoreWindow"))
+        !_wcsicmp(className, L"Shell_TrayWnd") || !_wcsicmp(className, L"Windows.UI.Core.CoreWindow") ||
+        !_wcsicmp(className, L"ApplicationFrameWindow") || !_wcsicmp(className, L"Windows.Internal.Shell.TabProxyWindow"))
         return false;
     DWORD styles = (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE);
     // Same rule as OBS: ignore regular maximized windows.
@@ -306,8 +302,14 @@ bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
     MONITORINFO mi = {0};
     mi.cbSize = sizeof(mi);
     if (!monitor || !GetMonitorInfo(monitor, &mi)) return false;
-    // Apps extend 1-2 px past the monitor on occasion; OBS allows that too.
-    if (!rectsNearlyEqual(rect, mi.rcMonitor, 2)) return false;
+    // Games cover a monitor nearly, but not always exactly: exclusive modes
+    // and engines leave a few pixels of slack at the edges. Accept a window
+    // whose intersection covers at least ~96% of the monitor.
+    const long mw = mi.rcMonitor.right - mi.rcMonitor.left;
+    const long mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    const long iw = min(rect.right, mi.rcMonitor.right) - max(rect.left, mi.rcMonitor.left);
+    const long ih = min(rect.bottom, mi.rcMonitor.bottom) - max(rect.top, mi.rcMonitor.top);
+    if (iw <= 0 || ih <= 0 || (long long)iw * ih * 100 < (long long)mw * mh * 96) return false;
     Options unlabeled;
     if (!fillWindowMatch(hwnd, unlabeled, nullptr, out)) return false;
     // Never capture the studio's own surfaces: the fullscreen program output
@@ -344,6 +346,63 @@ bool findFullscreenWindow(WindowMatch& out) {
     if (!search.found) return false;
     out = std::move(search.match);
     return true;
+}
+
+// ---- Waiting diagnostics ---------------------------------------------------
+// While a capture waits for its target, the host log periodically receives a
+// snapshot of the visible large windows (title|exe|class|geometry). "Why
+// didn't it match" becomes answerable from the log instead of guesswork —
+// window titles and shapes change between game display modes, and the target
+// is stored from an earlier session.
+
+struct ScanSearch {
+    std::vector<std::string> items;
+    int total = 0;
+};
+
+BOOL CALLBACK scanEnumProc(HWND hwnd, LPARAM lp) {
+    auto* search = reinterpret_cast<ScanSearch*>(lp);
+    if (!IsWindowVisible(hwnd)) return TRUE;
+    RECT rect;
+    if (!GetWindowRect(hwnd, &rect)) return TRUE;
+    long w = rect.right - rect.left, h = rect.bottom - rect.top;
+    if (w < 400 || h < 300) return TRUE;
+    search->total++;
+    if ((int)search->items.size() >= 12) return TRUE;
+    auto fn = internalGetWindowText();
+    wchar_t title[256] = {};
+    if (fn) fn(hwnd, title, 256);
+    else GetWindowTextW(hwnd, title, 256);
+    wchar_t cls[128] = {};
+    GetClassNameW(hwnd, cls, 128);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    std::string exe;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (proc) {
+        wchar_t path[MAX_PATH] = {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(proc, 0, path, &size)) {
+            std::wstring base(path);
+            size_t slash = base.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) base = base.substr(slash + 1);
+            exe = encodeObsField(base);
+        }
+        CloseHandle(proc);
+    }
+    char geo[64];
+    std::snprintf(geo, sizeof(geo), "%ldx%ld@%ld,%ld", w, h, rect.left, rect.top);
+    search->items.push_back("[" + encodeObsField(title) + "|" + exe + "|" + encodeObsField(cls) + "|" + geo + "]");
+    return TRUE;
+}
+
+std::string describeVisibleWindows() {
+    ScanSearch search;
+    EnumWindows(scanEnumProc, reinterpret_cast<LPARAM>(&search));
+    std::string out = "windows(" + std::to_string(search.total) + "):";
+    for (const auto& item : search.items) out += " " + item;
+    // Bounded: the message travels through status lines into the host log.
+    return out.size() > 460 ? out.substr(0, 460) + "..." : out;
 }
 
 class PipeFrames {
@@ -550,6 +609,7 @@ private:
     // any_fullscreen mode is what makes both behaviors possible.
     bool createFullscreenSource() {
         bool announced = false;
+        int loops = 0, scans = 0;
         while (!stopRequested_) {
             WindowMatch m;
             if (findFullscreenWindow(m)) {
@@ -562,12 +622,21 @@ private:
                 hooked_ = false;
                 if (!stopRequested_) logJson("detached", ",\"message\":\"fullscreen window closed; looking for the next fullscreen window\"");
                 announced = false;
+                loops = 0;
+                scans = 0;
                 continue;
             }
             if (!announced) {
                 announced = true;
                 logJson("waiting", ",\"message\":\"no fullscreen window is open yet\"");
             }
+            // Snapshots of what is actually on screen land in the host
+            // diagnostics log so a stuck search is diagnosable afterwards.
+            if (scans < 6 && (loops == 1 || loops == 3 || loops % 20 == 0)) {
+                scans++;
+                logJson("scan", ",\"message\":\"" + jsonEscape(describeVisibleWindows()) + "\"");
+            }
+            loops++;
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
         logJson("stopped", ",\"message\":\"stopped while waiting for a fullscreen window\"");
@@ -578,6 +647,7 @@ private:
         // Keep looking for the target window until it appears or we're
         // stopped — games launch after the layer is created all the time.
         bool announced = false;
+        int loops = 0, scans = 0;
         while (!stopRequested_) {
             WindowMatch m;
             if (findTargetWindow(opt_, m)) return createSourceFromMatch(m, "window");
@@ -586,6 +656,12 @@ private:
                 const std::string target = opt_.title.empty() ? opt_.exe : opt_.title;
                 logJson("waiting", ",\"target\":\"" + jsonEscape(target) + "\",\"message\":\"target window not found yet\"");
             }
+            // Answerable-from-log diagnostics for a stuck search.
+            if (scans < 6 && (loops == 1 || loops == 3 || loops % 20 == 0)) {
+                scans++;
+                logJson("scan", ",\"target\":\"" + jsonEscape(opt_.title.empty() ? opt_.exe : opt_.title) + "\",\"message\":\"" + jsonEscape(describeVisibleWindows()) + "\"");
+            }
+            loops++;
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
         logJson("stopped", ",\"message\":\"stopped while waiting for the target window\"");

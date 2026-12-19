@@ -178,7 +178,9 @@ export class GameCaptureManager {
       clearTimeout(session.hookTimer)
     }
     if (message.type === 'error') this.emitStatus(session.id, { state: 'error', message: message.message })
-    else this.emitStatus(session.id, { state: message.type, detail: message })
+    // Carry human-readable detail (waiting target, scan snapshots) into the
+    // status so it lands in diagnostics.log and any UI that shows it.
+    else this.emitStatus(session.id, { state: message.type, detail: message, ...(message.message ? { message: String(message.message).slice(0, 500) } : {}) })
   }
 
   emitStatus(id, status) {

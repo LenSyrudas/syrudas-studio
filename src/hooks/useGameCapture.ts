@@ -70,9 +70,11 @@ export function useGameCapture(scenes: Scene[]) {
         const label = target?.anyFullscreen
           ? 'a game covering a display'
           : `"${target?.title || target?.exe || 'the game'}"`
-        const detail = `Looking for ${label} — open the game and it attaches itself`
+        const detail = target?.exe
+          ? `Looking for ${label} — open the game and it attaches itself`
+          : `Looking for ${label} — open the game; if nothing happens within ~10 seconds, remove this source and re-add the game from Sources → Games (it then remembers the game's program name, which survives title changes)`
         setStatuses((current) => ({ ...current, [id]: detail }))
-        toast.info(detail)
+        toast.info(detail, { duration: 10000 })
       } else if (status.state === 'detached') {
         setStatuses((current) => ({ ...current, [id]: 'Game closed — waiting for the next fullscreen game' }))
       } else if (status.state === 'error') {
