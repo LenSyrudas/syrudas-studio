@@ -1,6 +1,9 @@
 #root { min-height: 100dvh; }
 
-.emit-app {
+/* Palette must live on :root as well: Radix dialogs and menus portal to
+   <body>, outside .emit-app — scoped variables left every dialog primary
+   action (Go live, Start setup, Record) painting transparent on dark. */
+.emit-app, :root {
   --lime: #d9ff63;
   --lime-soft: #edffb6;
   --ink: #0d110f;
@@ -72,7 +75,7 @@
 .right-panel { display: flex; flex-direction: column; border-left: 1px solid var(--line); }
 .left-tabs, .right-tabs { height: 44px; flex: 0 0 44px; display: grid; border-bottom: 1px solid var(--line); }
 .left-tabs { grid-template-columns: 1fr 1fr; }
-.right-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.right-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .right-tabs button { gap: 3px; font-size: 8px; }
 .right-tabs button svg { width: 12px; height: 12px; }
 .left-tabs button, .right-tabs button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; background: transparent; color: #88938a; font-size: 11px; font-weight: 600; }
@@ -655,7 +658,7 @@ kbd { min-width: 26px; height: 23px; display: inline-grid; place-items: center; 
 @media (max-width: 600px) { .studio-mode { flex-direction: column; overflow-y: auto; } .studio-mode .program-stage, .studio-mode .preview-stage { min-height: 260px; flex: 0 0 260px; width: 100%; } .hotkey-list > div { align-items: flex-start; flex-direction: column; padding: 8px 0; } .hotkey-list button { width: 100%; min-width: 0; text-align: left; } }
 
 /* Native recording and bounded instant replay */
-.right-tabs { grid-template-columns: repeat(4, 1fr); }
+.right-tabs { grid-template-columns: repeat(6, 1fr); }
 .right-tabs button { gap: 4px; font-size: 9px; }
 .recording-live-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid #3a4633; border-radius: 6px; background: #172016; }
 .recording-live-row > div { display: flex; flex-direction: column; gap: 4px; }
@@ -674,7 +677,7 @@ kbd { min-width: 26px; height: 23px; display: inline-grid; place-items: center; 
 .replay-save { margin: 8px 0 0; width: 100%; }
 .replay-save:disabled { opacity: .4; cursor: not-allowed; }
 .recording-open { display: inline-flex; align-items: center; gap: 7px; color: var(--lime); border: 0; background: transparent; font-size: 10px; font-weight: 600; }
-.right-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.right-tabs { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .add-widgets > div:last-child, .no-selection > div { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .platform-form { display: flex; flex-direction: column; gap: 9px; }
 .platform-form label { display: flex; flex-direction: column; gap: 5px; color: #a1afa1; font-size: 9px; }

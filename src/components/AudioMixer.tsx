@@ -34,7 +34,7 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
 
   return (
     <section className="mixer production-mixer" data-tour="mixer">
-      <div className="mixer-heading"><div><AudioLines size={16} /><span>AUDIO MIXER</span><small>{audioSources.length} channels</small></div><button onClick={onAdd}><Plus size={13} /> Add input</button></div>
+      <div className="mixer-heading"><div><AudioLines size={16} /><span>AUDIO</span><small>{audioSources.length} input{audioSources.length === 1 ? '' : 's'}</small></div><button onClick={onAdd}><Plus size={13} /> Add input</button></div>
       <div className="mixer-channels">
         {audioSources.map((source) => {
           const filters = source.filters
@@ -64,7 +64,7 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
           )
         })}
         {!audioSources.length && <button className="mixer-empty" onClick={onAdd}><Plus size={18} /><span>Add a microphone or display with audio</span></button>}
-        <div className="mix-output"><span>OUTPUTS</span><b>Program · Vertical · VOD</b><small>48 kHz · processed · per-source bus split</small></div>
+        <div className="mix-output"><span>MIXES</span><b>Program · Vertical · VOD</b><small>Control what each destination hears</small></div>
       </div>
     </section>
   )

@@ -41,7 +41,7 @@ export const TOUR_STEPS: TourStep[] = [
     target: 'topbar',
     placement: 'bottom',
     title: 'Your control strip',
-    body: 'Project name (auto-saved), undo/redo, Quick setup, Record, Virtual cam, and the big one — Multistream, which sends you live.',
+    body: 'Project name (auto-saved), undo/redo, Quick setup, Record, Virtual cam, and the big one — Go Live, which sends you live.',
   },
   {
     id: 'main-nav',
@@ -97,14 +97,14 @@ export const TOUR_STEPS: TourStep[] = [
     target: 'right-tabs',
     placement: 'left',
     title: 'The deep settings live here',
-    body: 'Design (selected layer styling), Encoder (video settings — usually leave on auto), Record, Platform (chat, alerts, titles), Outputs (multistream destinations), and Rules (automation like "switch scenes when I go live").',
+    body: 'Design (selected layer styling), Video (quality settings — usually leave on auto), Record, Chat (messages, alerts, titles), Destinations (where you stream), and Automation (rules like "switch scenes when I go live").',
   },
   {
     id: 'multi-button',
     target: 'multi-button',
     placement: 'bottom',
     title: 'Going live',
-    body: 'Multistream opens a preflight check, then sends your program to every enabled platform at once. Each destination runs independently — one dropping never affects the others.',
+    body: 'Go Live runs a quick checklist, then sends your program to every enabled platform at once. Each destination runs independently — one dropping never affects the others.',
   },
   {
     id: 'done',

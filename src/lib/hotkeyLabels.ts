@@ -2,7 +2,7 @@
 export const hotkeyLabels: Record<string, string> = {
   transition: 'Transition preview to program',
   record: 'Start / stop recording',
-  stream: 'Multistream — go live / stop',
+  stream: 'Go live / stop stream',
   mute: 'Mute primary microphone',
   'scene-1': 'Scene 1',
   'scene-2': 'Scene 2',

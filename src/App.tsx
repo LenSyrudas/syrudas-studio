@@ -651,7 +651,7 @@ function App() {
               <Webcam size={15} /> {virtualCamera.state === 'live' ? 'VCam on' : virtualCamera.state === 'starting' ? 'Starting…' : virtualCamera.installed === false ? 'Install vcam' : 'Virtual cam'}
             </button>
           )}
-          <button className={`multi-button ${native.nativeLive ? 'native-live' : ''}`} data-tour="multi-button" onClick={() => setMultiOpen(true)}><Radio size={16} /> {native.nativeLive ? 'LIVE' : native.nativeStatus.state === 'starting' ? 'Starting…' : native.nativeStatus.state === 'stopping' ? 'Stopping…' : 'Multistream'} <ChevronDown size={14} /></button>
+          <button className={`multi-button ${native.nativeLive ? 'native-live' : ''}`} data-tour="multi-button" onClick={() => setMultiOpen(true)}><Radio size={16} /> {native.nativeLive ? 'LIVE' : native.nativeStatus.state === 'starting' ? 'Starting…' : native.nativeStatus.state === 'stopping' ? 'Stopping…' : 'Go Live'} <ChevronDown size={14} /></button>
         </div>
       </header>
 
@@ -691,7 +691,7 @@ function App() {
             {leftTab === 'scenes' ? (
               <>
                 <section className="scenes-section">
-                  <PanelLabel action={<IconButton label="Add scene" onClick={trackAddScene}><Plus size={15} /></IconButton>}>{isVertical ? 'VERTICAL SCENES' : 'SCENE COLLECTION'}</PanelLabel>
+                  <PanelLabel action={<IconButton label="Add scene" onClick={trackAddScene}><Plus size={15} /></IconButton>}>{isVertical ? 'SCENES · 9:16' : 'SCENES'}</PanelLabel>
                   <div className="scene-list">
                     {trackScenes.map((scene, index) => (
                       <div className={`scene-item ${scene.id === trackActiveSceneId ? 'active' : ''}`} key={scene.id}>
@@ -727,7 +727,7 @@ function App() {
                   <button className="add-scene-button" onClick={trackAddScene}><Plus size={15} /> Add {isVertical ? 'vertical ' : ''}scene</button>
                 </section>
                 <section className="layers-section">
-                  <PanelLabel action={<span className="count-badge">{trackActiveScene.layers.length}</span>}>LAYERS</PanelLabel>
+                  <PanelLabel action={<span className="count-badge">{trackActiveScene.layers.length}</span>}>IN THIS SCENE</PanelLabel>
                   <div className="layer-list">
                     {[...trackActiveScene.layers].reverse().map((layer) => (
                       <ContextMenu key={layer.id}>
@@ -864,11 +864,11 @@ function App() {
           <aside className="right-panel">
             <div className="right-tabs" data-tour="right-tabs">
               <button className={rightTab === 'design' ? 'active' : ''} onClick={() => setRightTab('design')}><Shapes size={15} /> Design</button>
-              <button className={rightTab === 'encoder' ? 'active' : ''} onClick={() => setRightTab('encoder')}><Gauge size={15} /> Encoder</button>
+              <button className={rightTab === 'encoder' ? 'active' : ''} onClick={() => setRightTab('encoder')}><Gauge size={15} /> Video</button>
               <button className={rightTab === 'recording' ? 'active' : ''} onClick={() => setRightTab('recording')}><Video size={15} /> Record</button>
-              <button className={rightTab === 'platform' ? 'active' : ''} onClick={() => setRightTab('platform')}><MessageSquareText size={15} /> Platform</button>
-              <button className={rightTab === 'outputs' ? 'active' : ''} onClick={() => setRightTab('outputs')}><Radio size={15} /> Outputs</button>
-              <button className={rightTab === 'rules' ? 'active' : ''} onClick={() => setRightTab('rules')}><Workflow size={15} /> Rules</button>
+              <button className={rightTab === 'platform' ? 'active' : ''} onClick={() => setRightTab('platform')}><MessageSquareText size={15} /> Chat</button>
+              <button className={rightTab === 'outputs' ? 'active' : ''} onClick={() => setRightTab('outputs')}><Radio size={15} /> Destinations</button>
+              <button className={rightTab === 'rules' ? 'active' : ''} onClick={() => setRightTab('rules')}><Workflow size={15} /> Automation</button>
             </div>
             <div className="right-scroll">
               {rightTab === 'recording' && <RecordingPanel controller={productionRecording} nativeAvailable={native.nativeAvailable} encoders={native.nativeInfo?.encoders ?? []} />}
@@ -937,7 +937,7 @@ function App() {
                     {browserSources.errors[trackSelectedLayer.id] && <small className="connection-detail error">{browserSources.errors[trackSelectedLayer.id]}</small>}
                   </section>}
                   <section className="property-section">
-                    <PanelLabel>TRANSFORM</PanelLabel>
+                    <PanelLabel>POSITION & SIZE</PanelLabel>
                     <div className="number-grid">
                       <NumberField label="X" value={trackSelectedLayer.x} onChange={(value) => trackUpdateLayer(trackSelectedLayer.id, { x: value })} />
                       <NumberField label="Y" value={trackSelectedLayer.y} onChange={(value) => trackUpdateLayer(trackSelectedLayer.id, { y: value })} />
@@ -950,7 +950,7 @@ function App() {
                   </section>
                   {['camera', 'screen', 'image', 'media', 'browser'].includes(trackSelectedLayer.type) && <LayerEffects layer={trackSelectedLayer} onUpdate={(patch) => trackUpdateLayer(trackSelectedLayer.id, patch)} />}
                   <section className="property-section add-widgets">
-                    <PanelLabel>ADD WIDGET</PanelLabel>
+                    <PanelLabel>ADD TO SCENE</PanelLabel>
                     <div><button onClick={() => trackAddLayer('chat')}><MessageSquareText size={16} /> Chat</button><button onClick={() => trackAddLayer('timer')}><Timer size={16} /> Countdown</button><button onClick={() => trackAddLayer('shape')}><Shapes size={16} /> Shape</button><button onClick={() => trackAddLayer('alert')}><Radio size={16} /> Alerts</button></div>
                   </section>
                 </>
@@ -1091,7 +1091,7 @@ function App() {
                   <PlatformProfilePanel destinations={mainDestinations} encoder={studio.encoder} disabled={native.nativeLive || native.nativeBusy} onApply={applyEncodingProfile} />
                   <section className="property-section bandwidth-card"><div><Wifi size={16} /><span>UPLOAD BUDGET</span></div><b>{uploadRequired} <small>Mbps</small></b><p>Recommended stable upload: <strong>{Math.ceil(uploadRequired * 1.4)} Mbps</strong></p><div className="bandwidth-track"><i style={{ width: `${Math.min(100, uploadRequired / 1.2)}%` }} /></div><span>40% headroom included for a reliable stream.</span></section>
                   {native.nativeLive ? <section className="property-section native-note is-live"><Radio size={19} /><div><h3>{healthyOutputs}/{mainDestinations.length} outputs healthy</h3><p>{native.nativeStatus.fps ?? studio.encoder.fps} FPS · {formatBitrate(native.nativeStatus.bitrate) || `${studio.encoder.bitrate} Mbps`} · {native.nativeStatus.speed ?? 1}× realtime</p></div></section> : <section className="property-section native-note"><MonitorUp size={19} /><div><h3>{native.nativeAvailable ? 'Native transport ready' : 'Native transport required'}</h3><p>{native.nativeAvailable ? 'One master encode · independent copy-only outputs · automatic per-destination recovery.' : 'This web studio records locally. Publishing to RTMP destinations requires the Windows app; no fake connection state is shown.'}</p></div></section>}
-                  <button className="output-preflight" onClick={() => setMultiOpen(true)}><Radio size={15} /> {native.nativeLive ? 'View live stream' : 'Multistream preflight'}</button>
+                  <button className="output-preflight" onClick={() => setMultiOpen(true)}><Radio size={15} /> {native.nativeLive ? 'View live stream' : 'Go live checklist'}</button>
                 </>
               )}
             </div>
@@ -1099,7 +1099,7 @@ function App() {
         </main>
       )}
 
-      <footer className="statusbar"><div><span className={`status-live ${native.nativeLive ? 'is-live' : ''}`} /> {native.nativeAvailable ? `Native engine · ${labelFor(streamStateLabels, native.nativeStatus.state)}` : 'ENGINE READY'} <b>{native.nativeAvailable ? native.nativeInfo?.encoder : 'Local compositor'}</b>{native.nativeAvailable && native.nativeStatus.message && native.nativeStatus.state !== 'live' ? <small className="statusbar-detail" title={native.nativeStatus.message}>{native.nativeStatus.message}</small> : null}</div><div><span>{native.nativeStatus.streamCodec ?? 'H.264'} / AAC</span><span>{native.nativeStatus.fps ?? studio.encoder.fps} FPS</span><span>{native.nativeAvailable ? 'FFMPEG BUNDLED' : encoderSupport ? 'MEDIA ENCODER AVAILABLE' : 'MEDIA ENCODER UNAVAILABLE'}</span></div><button onClick={() => setHelpOpen(true)}><Keyboard size={12} /> Shortcuts</button></footer>
+      <footer className="statusbar"><div><span className={`status-live ${native.nativeLive ? 'is-live' : ''}`} /> {native.nativeAvailable ? `Native engine · ${labelFor(streamStateLabels, native.nativeStatus.state)}` : 'ENGINE READY'} <b>{native.nativeAvailable ? native.nativeInfo?.encoder : 'Local compositor'}</b>{native.nativeAvailable && native.nativeStatus.message && native.nativeStatus.state !== 'live' ? <small className="statusbar-detail" title={native.nativeStatus.message}>{native.nativeStatus.message}</small> : null}</div><div><span>{native.nativeStatus.streamCodec ?? 'H.264'} / AAC</span><span>{native.nativeStatus.fps ?? studio.encoder.fps} FPS</span><span>{native.nativeAvailable ? 'Hardware encoding' : encoderSupport ? 'Software encoding' : 'No encoder available'}</span></div><button onClick={() => setHelpOpen(true)}><Keyboard size={12} /> Shortcuts</button></footer>
       <input ref={fileRef} className="hidden-input" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) addTrackImage(file); event.target.value = '' }} />
       <input ref={mediaFileRef} className="hidden-input" type="file" accept="video/*,audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void studio.addMedia(file); event.target.value = '' }} />
       <Toaster theme="dark" position="bottom-center" toastOptions={{ style: { background: '#181d1b', border: '1px solid #343c36', color: '#f1f4ef' } }} />

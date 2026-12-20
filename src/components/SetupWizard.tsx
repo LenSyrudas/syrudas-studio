@@ -78,7 +78,7 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
     if (key.trim()) setStreamKeys((current) => ({ ...current, [preview.targetId]: key.trim() }))
     applyEncodingProfile(previewEncoder)
     localStorage.setItem('emit-quickstart-done', '1')
-    toast.success(`Setup complete — ${getPlatformGuide(platform).name} is ready. Press Multistream when you want to go live.`)
+    toast.success(`Setup complete — ${getPlatformGuide(platform).name} is ready. Press Go Live when you want to start streaming.`)
     onOpenChange(false)
   }
 
@@ -104,8 +104,8 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
           <li><BadgeCheck size={14} /> Your stream key stays in memory only — never saved to disk</li>
           <li><BadgeCheck size={14} /> Every step is skippable and reversible later</li>
         </ul>
-        {onStartTour && <button className="secondary-action wizard-wide wizard-tour-link" onClick={onStartTour}>
-          <GraduationCap size={15} /> New here? Take the 60-second guided tour of the interface instead
+        {onStartTour && <button className="text-action wizard-tour-link" onClick={onStartTour}>
+          <GraduationCap size={15} /> New here? Take the 60-second tour instead
         </button>}
       </div>}
 
@@ -178,7 +178,7 @@ export function SetupWizard({ open, onOpenChange, studio, streamKeys, setStreamK
         <div className="wizard-nav-right">
           {step > 0 && step < 4 && <button className="secondary-action" onClick={() => setStep((current) => current + 1)}>Skip this step</button>}
           {step < 4
-            ? <button className="primary-action" onClick={() => setStep((current) => current + 1)}>Continue <ChevronRight size={14} /></button>
+            ? <button className="primary-action" onClick={() => setStep((current) => current + 1)}>{step === 0 ? 'Start setup' : 'Continue'} <ChevronRight size={14} /></button>
             : <button className="primary-action" onClick={finish}>Finish setup</button>}
         </div>
       </div>

@@ -44,8 +44,8 @@ export function StreamPreflight(props: StreamPreflightProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="emit-dialog preflight-dialog">
         <DialogHeader>
-          <DialogTitle><Radio size={20} /> {nativeLive ? 'Native stream is live' : 'Multistream preflight'}</DialogTitle>
-          <DialogDescription>{nativeLive ? 'FFmpeg is publishing your master program to every enabled destination.' : 'Review your master output, credentials, and destination budget.'}</DialogDescription>
+          <DialogTitle><Radio size={20} /> {nativeLive ? 'You are live' : 'Go live checklist'}</DialogTitle>
+          <DialogDescription>{nativeLive ? 'Your program is streaming to every enabled destination.' : 'A quick check before you start — nothing goes out until you press Go live.'}</DialogDescription>
         </DialogHeader>
         <div className="preflight-stats">
           <div><span>MASTER</span><b>{encoder.resolution.split('x')[1]}p{encoder.fps}</b></div>
