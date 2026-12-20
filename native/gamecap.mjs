@@ -42,6 +42,7 @@ export class GameCaptureManager {
     const title = String(config?.title ?? '').slice(0, 200)
     const exe = String(config?.exe ?? '').slice(0, 200)
     const anyFullscreen = config?.anyFullscreen === true
+    const antiCheat = config?.antiCheat === true
     if (!anyFullscreen && !title && !exe) return { ok: false, id, error: 'A window title or executable name is required' }
     if (!gameCaptureAvailable()) return { ok: false, id, error: 'The game capture runtime is not available in this build' }
     if (this.captures.has(id)) this.stop(id)
@@ -54,8 +55,9 @@ export class GameCaptureManager {
       if (title) args.push('--title', title)
       if (exe) args.push('--exe', exe)
     }
+    if (antiCheat) args.push('--anti-cheat')
     const child = spawn(helperExe, args, { cwd: path.join(runtimeDir, 'bin', '64bit'), stdio: ['pipe', 'pipe', 'pipe'] })
-    const session = { id, child, hooked: false, frames: 0, hookTimer: null, stopping: false }
+    const session = { id, child, hooked: false, frames: 0, hookTimer: null, stopping: false, antiCheatTried: antiCheat, config: { id, title, exe, anyFullscreen, antiCheat } }
     this.captures.set(id, session)
     this.emitStatus(id, { state: 'starting' })
     // Writes to a dead helper's stdin fail asynchronously (EPIPE) — swallow
@@ -150,6 +152,17 @@ export class GameCaptureManager {
 
   handleDiagnosticLine(session, line) {
     if (session.hooked || session.diagError) return
+    // Anti-cheat games (Rocket League / Easy Anti-Cheat, BattlEye) reject the
+    // ordinary hook injection; OBS's compatibility hook gets through. Retry
+    // once in that mode before writing the capture off.
+    if (line.includes('blacklisted') && !session.antiCheatTried && session.config) {
+      const retry = { ...session.config, antiCheat: true }
+      session.diagError = true
+      this.emitStatus(session.id, { state: 'retrying', message: 'This game runs anti-cheat protection (Rocket League, Fortnite and similar) — retrying in compatibility mode' })
+      this.stop(session.id)
+      this.start(retry)
+      return
+    }
     let message = null
     if (line.includes('could not open process'))
       message = 'The game is running as administrator — restart this app as administrator so the capture hook can attach'

@@ -77,6 +77,11 @@ export function useGameCapture(scenes: Scene[]) {
         toast.info(detail, { duration: 10000 })
       } else if (status.state === 'detached') {
         setStatuses((current) => ({ ...current, [id]: 'Game closed — waiting for the next fullscreen game' }))
+      } else if (status.state === 'retrying') {
+        // Anti-cheat titles: the capture retries once in compatibility mode
+        // (Rocket League, Fortnite…). No user action needed.
+        setStatuses((current) => ({ ...current, [id]: status.message ?? 'Retrying with anti-cheat compatibility…' }))
+        toast.info(status.message ?? 'Retrying with anti-cheat compatibility…')
       } else if (status.state === 'error') {
         setStatuses((current) => ({ ...current, [id]: status.message ?? 'Game capture failed' }))
         toast.error(status.message ?? 'Game capture failed')

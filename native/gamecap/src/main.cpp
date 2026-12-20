@@ -57,6 +57,9 @@ struct Options {
     std::string exe;        // basename match, e.g. "game.exe"
     std::string title;      // case-insensitive substring of the window title
     bool anyFullscreen = false;
+    // Anti-cheat games (Rocket League / Easy Anti-Cheat, BattlEye) reject the
+    // ordinary hook injection; OBS's compatibility hook lets them be captured.
+    bool antiCheat = false;
 };
 
 void logJson(const char* type, const std::string& extra = {}) {
@@ -595,7 +598,9 @@ private:
     obs_data_t* baseSettings() {
         obs_data_t* settings = obs_data_create();
         obs_data_set_bool(settings, "capture_cursor", false);
-        obs_data_set_bool(settings, "anti_cheat_hook", false);
+        // Anti-cheat compatibility hook (OBS option of the same purpose):
+        // required for Easy Anti-Cheat / BattlEye games such as Rocket League.
+        obs_data_set_bool(settings, "anti_cheat_hook", opt_.antiCheat);
         obs_data_set_int(settings, "priority", 2); // WINDOW_PRIORITY_EXE
         return settings;
     }
@@ -777,6 +782,7 @@ Options parseArgs(int argc, char** argv) {
         else if (arg == "--exe") opt.exe = next();
         else if (arg == "--title") opt.title = next();
         else if (arg == "--any") opt.anyFullscreen = true;
+        else if (arg == "--anti-cheat") opt.antiCheat = true;
     }
     return opt;
 }
