@@ -49,13 +49,9 @@ export function diag(category, message, data) {
       try { suffix = ` ${JSON.stringify(data)}`.slice(0, 2000) } catch { suffix = ' [unserializable data]' }
     }
     queue.push(`[${stamp}] [${String(category).slice(0, 24)}] ${String(message).slice(0, 500)}${suffix}\n`)
-    // Flood guard: flush instead of dropping — the lines just before a stall
-    // are exactly the causal context the log exists for.
-    if (queue.length > 2000) flush()
-    else if (!flushTimer) {
-      flushTimer = setTimeout(() => { flushTimer = null; flush() }, 250)
-      flushTimer.unref?.()
-    }
+    // Flush every line: when the app freezes or is killed mid-incident, the
+    // buffered tail is exactly the breadcrumb trail that used to go missing.
+    flush()
   } catch { /* ignore */ }
 }
 

@@ -115,8 +115,17 @@ export class NativeEncoder {
         message: failed ? fileOutput?.lastError ?? (info.size === 0 ? 'The recording is empty' : 'The recording did not finalize cleanly') : undefined,
         finalized: true,
       }
-    } catch {
-      this.recordingStatus = { ...this.recordingStatus, state: 'error', message: fileOutput?.lastError ?? 'The recording file could not be finalized', finalized: true }
+    } catch (error) {
+      this.recordingStatus = {
+        ...this.recordingStatus,
+        state: 'error',
+        // ENOENT here is almost always "stopped before the first frame" —
+        // there was never a file to finalize, not a loss of footage.
+        message: fileOutput?.lastError ?? (error && error.code === 'ENOENT'
+          ? 'The recording stopped before any frames were captured'
+          : 'The recording file could not be finalized'),
+        finalized: true,
+      }
     }
     this.emitStatus({ recording: this.recordingStatus })
     return this.recordingStatus
@@ -290,32 +299,43 @@ export class NativeEncoder {
         if (settled) return
         settled = true
         void (async () => {
-          const wasStopping = this.stopping
-          const cleanExit = code === 0 || (wasStopping && signal === 'SIGTERM')
-          if (this.process === child) this.process = null
-          this.state = cleanExit ? 'stopped' : 'error'
-          if (!cleanExit && multitrackTracks) {
-            const failure = spawnError ? this.redact(spawnError.message) : this.redact(this.lastLog.split('\n').filter(Boolean).slice(-1).join(' ') || `Encoder exited (${code ?? signal})`)
-            this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'offline', lastError: failure }))
+          // try/finally: whatever happens during cleanup, this promise MUST
+          // settle — stop() awaits it, and a throw before resolve() wedged
+          // the UI on "Finalizing…" with no recovery.
+          try {
+            const wasStopping = this.stopping
+            const cleanExit = code === 0 || (wasStopping && signal === 'SIGTERM')
+            if (this.process === child) this.process = null
+            this.state = cleanExit ? 'stopped' : 'error'
+            if (!cleanExit && multitrackTracks) {
+              const failure = spawnError ? this.redact(spawnError.message) : this.redact(this.lastLog.split('\n').filter(Boolean).slice(-1).join(' ') || `Encoder exited (${code ?? signal})`)
+              this.destinationHealth = this.destinationHealth.map((item) => ({ ...item, state: 'offline', lastError: failure }))
+            }
+            await this.outputManager?.stop()
+            const recording = await this.finalizeRecording(cleanExit ? 'stopped' : 'error')
+            // Redact the assembled tail too: a stream key split across two
+            // stderr chunks escapes per-chunk redaction.
+            const detail = this.redact(this.lastLog.split('\n').filter(Boolean).slice(-3).join(' '))
+            this.emitStatus({
+              state: this.state,
+              code,
+              signal,
+              recording,
+              message: cleanExit
+                ? `${selected.name} stopped`
+                : spawnError
+                  ? `${selected.name} could not start: ${this.redact(spawnError.message)}`
+                  : `${selected.name} exited (` + (code ?? signal) + ')' + (detail ? ': ' + detail : ''),
+            })
+          } catch (error) {
+            // Cleanup failures must still produce a visible terminal status.
+            try {
+              this.emitStatus({ state: 'error', recording: this.recordingStatus, message: this.redact(error instanceof Error ? error.message : 'The encoder could not be finalized') })
+            } catch { /* last resort: never throw out of here */ }
+          } finally {
+            this.secrets = []
+            resolve()
           }
-          await this.outputManager?.stop()
-          const recording = await this.finalizeRecording(cleanExit ? 'stopped' : 'error')
-          // Redact the assembled tail too: a stream key split across two
-          // stderr chunks escapes per-chunk redaction.
-          const detail = this.redact(this.lastLog.split('\n').filter(Boolean).slice(-3).join(' '))
-          this.emitStatus({
-            state: this.state,
-            code,
-            signal,
-            recording,
-            message: cleanExit
-              ? `${selected.name} stopped`
-              : spawnError
-                ? `${selected.name} could not start: ${this.redact(spawnError.message)}`
-                : `${selected.name} exited (` + (code ?? signal) + ')' + (detail ? ': ' + detail : ''),
-          })
-          this.secrets = []
-          resolve()
         })()
       }
       child.once('exit', (code, signal) => finishExit(code, signal))
@@ -397,9 +417,17 @@ export class NativeEncoder {
     const timeout = setTimeout(() => {
       if (this.process) this.process.kill('SIGTERM')
     }, 5000)
-    // Stop file workers only after stdout drains so hardware frames and the
-    // container's final metadata are preserved.
-    await this.exitPromise
+    // Absolute ceiling: file workers are given up to 15s to finalize inside
+    // exit resolution, so 25s covers every honest teardown. Beyond it the UI
+    // must not stay wedged on "Finalizing…".
+    const hardStop = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.process = null
+        resolve()
+      }, 25_000)
+      timer.unref?.()
+    })
+    await Promise.race([this.exitPromise, hardStop])
     clearTimeout(timeout)
     const recording = await this.finalizeRecording(this.state === 'error' ? 'error' : 'stopped')
     const failed = this.state === 'error' || recording?.state === 'error'

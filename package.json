@@ -1,7 +1,7 @@
 {
   "name": "syrudas",
   "private": true,
-  "version": "1.14.0",
+  "version": "1.14.1",
   "description": "A native multistreaming studio with automatic NVIDIA, AMD, and Intel hardware encoding, a vertical portrait track, and automation rules.",
   "author": "Len Syrudas",
   "license": "SEE LICENSE IN LICENSE",
@@ -12,7 +12,7 @@
     "dev:native": "npm run build && electron .",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test:native": "node native/test-encoder.mjs && node native/test-reconnect.mjs && node native/test-recording.mjs && node native/test-high-recording.mjs",
+    "test:native": "node native/test-encoder.mjs && node native/test-reconnect.mjs && node native/test-recording.mjs && node native/test-high-recording.mjs && node native/test-stop-stress.mjs",
     "test:recovery": "node --test tests/recoveryHistory.test.ts tests/replayBuffer.test.ts",
     "test:recording": "node native/test-recording.mjs",
     "test:replay": "node native/test-replay.mjs",
@@ -102,7 +102,7 @@
     "productName": "Syrudas",
     "electronDist": "node_modules/electron/dist",
     "directories": {
-      "output": "release-1.14.0"
+      "output": "release-1.14.1"
     },
     "artifactName": "Syrudas-${version}-Windows.${ext}",
     "files": [

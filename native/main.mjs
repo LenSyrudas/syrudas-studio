@@ -105,6 +105,18 @@ function sendRecordingStatus(status) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('syrudas:recording-status', status)
 }
 
+// Stop IPC must always answer: a teardown that wedges must not leave the
+// renderer awaiting forever with dead buttons. The bound sits above the
+// longest honest teardown (file workers get 15s to finalize; encoder stop
+// caps itself at 25s), so a timeout here is a real stall — and is reported.
+const withStopDeadline = (promise, label) => Promise.race([
+  promise,
+  new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ ok: false, error: `${label} is taking longer than expected — check its output folder before closing the app` }), 30_000)
+    timer.unref?.()
+  }),
+])
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1580,
@@ -419,7 +431,7 @@ ipcMain.handle('syrudas:engine-stop', async (_event, sessionId) => {
   try {
     const engine = getStreamSession(sessionName(sessionId))
     if (!engine) return { ok: true }
-    const result = await engine.stop()
+    const result = await withStopDeadline(engine.stop(), 'Stopping the stream')
     if (!engine.running) streamSessions.delete(sessionName(sessionId))
     return result
   } catch (error) {
@@ -462,7 +474,7 @@ ipcMain.handle('syrudas:vertical-chunk', async (_event, chunk) => {
 
 ipcMain.handle('syrudas:vertical-stop', async () => {
   try {
-    return await verticalEncoder.stop()
+    return await withStopDeadline(verticalEncoder.stop(), 'Stopping the vertical stream')
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The vertical encoder could not stop cleanly' }
   }
@@ -556,7 +568,7 @@ ipcMain.handle('syrudas:recording-vod-chunk', async (_event, chunk) => {
 ipcMain.handle('syrudas:recording-stop', async () => {
   try {
     diag('recording', 'stop', { chunks: recChunkCount, slowWrites: recSlowWrites })
-    return await recordingEncoder.stop()
+    return await withStopDeadline(recordingEncoder.stop(), 'Finalizing the recording')
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The recording could not be finalized' }
   }

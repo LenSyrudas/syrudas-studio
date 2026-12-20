@@ -99,7 +99,22 @@ export function useProductionRecording(
       vodRecorderRef.current = null
       recordingVodRef.current = null
       if (window.syrudasNative) {
-        const result = await finishNativeCapture(Promise.all([queueRef.current, vodQueueRef.current]), () => window.syrudasNative!.stopRecording())
+        // Absolute ceiling on the native stop: if finalization ever stalls,
+        // the UI must recover — dead buttons forever was itself a bug.
+        const TIMED_OUT = Symbol('recording-stop-timeout')
+        const outcome = await Promise.race([
+          finishNativeCapture(Promise.all([queueRef.current, vodQueueRef.current]), () => window.syrudasNative!.stopRecording()),
+          new Promise<typeof TIMED_OUT>((resolve) => {
+            const timer = window.setTimeout(() => resolve(TIMED_OUT), 35_000)
+            void timer
+          }),
+        ])
+        if (outcome === TIMED_OUT) {
+          setStatus({ ...idleStatus, state: 'error', message: 'Stopping the recording took too long — the app is ready again. Check the recording folder before closing Syrudas.' })
+          toast.error('Stopping the recording took too long — check the recording folder before closing Syrudas', { duration: 10000 })
+          return false
+        }
+        const result = outcome
         if (result.recording) {
           setStatus({ ...result.recording, state: result.recording.state === 'connecting' ? 'starting' : result.recording.state, message: result.recording.state === 'error' ? result.error : result.recording.message })
           addFinishedRecording(result.recording)
