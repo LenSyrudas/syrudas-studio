@@ -289,10 +289,11 @@ bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
     if (pid == GetCurrentProcessId()) return false;
     wchar_t className[256] = {};
     GetClassNameW(hwnd, className, 256);
-    // Desktop, shell, and hosted-UWP chrome windows cover monitors too.
+    // Desktop/shell chrome only. UWP games (Game Pass / Microsoft Store) run
+    // as ApplicationFrameWindow / CoreWindow on ApplicationFrameHost — an
+    // earlier denylist here made every Store game invisible to Any-fullscreen.
     if (!_wcsicmp(className, L"Progman") || !_wcsicmp(className, L"WorkerW") ||
-        !_wcsicmp(className, L"Shell_TrayWnd") || !_wcsicmp(className, L"Windows.UI.Core.CoreWindow") ||
-        !_wcsicmp(className, L"ApplicationFrameWindow") || !_wcsicmp(className, L"Windows.Internal.Shell.TabProxyWindow"))
+        !_wcsicmp(className, L"Shell_TrayWnd"))
         return false;
     DWORD styles = (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE);
     // Same rule as OBS: ignore regular maximized windows.
@@ -314,11 +315,12 @@ bool isFullscreenCandidate(HWND hwnd, WindowMatch& out) {
     Options unlabeled;
     if (!fillWindowMatch(hwnd, unlabeled, nullptr, out)) return false;
     // Never capture the studio's own surfaces: the fullscreen program output
-    // is the Syrudas window itself.
+    // is the Syrudas window itself. Windows Settings is excluded too — it
+    // covers a display almost completely in some layouts.
     std::string exeLower = out.exe;
     for (char& c : exeLower) c = (char)tolower((unsigned char)c);
     if (exeLower == "syrudas.exe" || exeLower == "electron.exe" ||
-        exeLower == "syrudas-gamecap.exe" || exeLower == "applicationframehost.exe")
+        exeLower == "syrudas-gamecap.exe" || exeLower == "systemsettings.exe")
         return false;
     return true;
 }
@@ -398,10 +400,13 @@ BOOL CALLBACK scanEnumProc(HWND hwnd, LPARAM lp) {
     bool iconic = IsIconic(hwnd) != 0;
     std::snprintf(geo, sizeof(geo), "%ldx%ld@%ld,%ld%s", w, h, rect.left, rect.top,
                   iconic ? " MINIMIZED" : "");
-    // Rank key: minimized windows (the hidden-game blind spot) lead, then big
-    // ones. The message budget favors whatever is most likely the target.
+    // Rank key: minimized windows (the hidden-game blind spot) lead, then the
+    // biggest windows — a game outranks tooling when the message budget cuts.
     char rank = iconic ? '0' : (w >= 900 && h >= 500) ? '1' : '2';
-    search->items.push_back(std::string(1, rank) + "[" + encodeObsField(title) + "|" + exe + "|" + encodeObsField(cls) + "|" + geo + "]");
+    long long area = (long long)w * h;
+    char order[24];
+    std::snprintf(order, sizeof(order), "%c%012lld", rank, 999999999999LL - area);
+    search->items.push_back(std::string(order) + "[" + encodeObsField(title) + "|" + exe + "|" + encodeObsField(cls) + "|" + geo + "]");
     return TRUE;
 }
 
@@ -411,8 +416,8 @@ std::string describeVisibleWindows() {
     std::sort(search.items.begin(), search.items.end());
     std::string out = "windows(" + std::to_string(search.total) + "):";
     for (const auto& item : search.items) {
-        if (out.size() > 460) break;
-        out += " " + item.substr(1);
+        if (out.size() > 1150) break;
+        out += " " + item.substr(13);
     }
     return out;
 }

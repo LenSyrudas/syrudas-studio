@@ -86,7 +86,7 @@ const gameCaptures = new GameCaptureManager(
     sendPlatform('syrudas:gamecap-status', status)
     // Capture lifecycle to diagnostics.log so helper failures (e.g.
     // obs_reset_video rc=-1) are visible in the same timeline as freezes.
-    diag('gamecap', `status id=${status.id} state=${status.state ?? '?'}${status.message ? ` msg=${String(status.message).slice(0, 500)}` : ''}`)
+    diag('gamecap', `status id=${status.id} state=${status.state ?? '?'}${status.message ? ` msg=${String(status.message).slice(0, 1200)}` : ''}`)
   },
 )
 const appAudio = new AppAudioManager(

@@ -48,7 +48,7 @@ export function diag(category, message, data) {
     if (data !== undefined) {
       try { suffix = ` ${JSON.stringify(data)}`.slice(0, 2000) } catch { suffix = ' [unserializable data]' }
     }
-    queue.push(`[${stamp}] [${String(category).slice(0, 24)}] ${String(message).slice(0, 500)}${suffix}\n`)
+    queue.push(`[${stamp}] [${String(category).slice(0, 24)}] ${String(message).slice(0, 1200)}${suffix}\n`)
     // Flush every line: when the app freezes or is killed mid-incident, the
     // buffered tail is exactly the breadcrumb trail that used to go missing.
     flush()
