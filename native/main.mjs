@@ -12,6 +12,7 @@ import { GameCaptureManager, gameCaptureAvailable } from './gamecap.mjs'
 import { AppAudioManager, appAudioAvailable, listAppAudioSessions } from './appaudio.mjs'
 import { VirtualCameraManager, virtualCameraAvailable, virtualCameraInstalled, installVirtualCamera, uninstallVirtualCamera } from './vcam.mjs'
 import { readObsAssets, readProjectText, saveProjectText } from './projects.mjs'
+import { defaultRecordingFolder, ensureRecordingFolder, readRecordingFolderPreference, suggestRecordingFile, writeRecordingFolderPreference } from './recording-path.mjs'
 import { RemoteControlServer } from './remote.mjs'
 import { diag, logSessionHeader, logDisplays, startMainWatchdog, flushDiagnostics } from './diagnostics.mjs'
 
@@ -488,19 +489,57 @@ ipcMain.handle('syrudas:vertical-reconnect', async (_event, id) => {
   }
 })
 
-ipcMain.handle('syrudas:recording-choose', async (_event, requestedFormat) => {
-  const format = ['mkv', 'flv', 'mp4'].includes(requestedFormat) ? requestedFormat : 'mkv'
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: 'Choose recording destination',
-    defaultPath: path.join(app.getPath('videos'), `Syrudas recording ${stamp}.${format}`),
-    filters: [{ name: `${format.toUpperCase()} video`, extensions: [format] }],
-    properties: ['createDirectory', 'showOverwriteConfirmation'],
-  })
-  if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+ipcMain.handle('syrudas:recording-choose', async (_event, options) => {
+  // One-click recording: no modal save dialog by default. Native save dialogs
+  // can open behind other windows or on a second monitor and never resolve,
+  // which left Record looking permanently hung with no error. The folder is
+  // a saved preference; the dialog is available on request (manual: true).
+  const config = typeof options === 'string' ? { format: options } : options ?? {}
+  const format = ['mkv', 'flv', 'mp4'].includes(config.format) ? config.format : 'mkv'
+  if (config.manual === true) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Choose recording destination',
+      defaultPath: path.join(currentRecordingFolder(), `Syrudas recording ${stamp}.${format}`),
+      filters: [{ name: `${format.toUpperCase()} video`, extensions: [format] }],
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    })
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+    const token = randomUUID()
+    authorizedRecordingPaths.set(token, result.filePath)
+    return { ok: true, token, path: result.filePath, format }
+  }
+  const filePath = suggestRecordingFile(ensureRecordingFolder(currentRecordingFolder()), format)
   const token = randomUUID()
-  authorizedRecordingPaths.set(token, result.filePath)
-  return { ok: true, token, path: result.filePath, format }
+  authorizedRecordingPaths.set(token, filePath)
+  return { ok: true, token, path: filePath, format }
+})
+
+const recordingPreferencesPath = () => path.join(app.getPath('userData'), 'recording-folder.json')
+const currentRecordingFolder = () => {
+  try {
+    return readRecordingFolderPreference(recordingPreferencesPath(), app.getPath('videos'))
+  } catch {
+    return defaultRecordingFolder(app.getPath('videos'))
+  }
+}
+
+ipcMain.handle('syrudas:recording-folder-get', () => ({ ok: true, folder: currentRecordingFolder() }))
+
+ipcMain.handle('syrudas:recording-folder-set', async () => {
+  try {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose the recordings folder',
+      defaultPath: currentRecordingFolder(),
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    if (result.canceled || !result.filePaths?.[0]) return { ok: false, canceled: true }
+    const folder = ensureRecordingFolder(result.filePaths[0])
+    writeRecordingFolderPreference(recordingPreferencesPath(), folder)
+    return { ok: true, folder }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'The folder could not be selected' }
+  }
 })
 
 ipcMain.handle('syrudas:recording-start', async (_event, config) => {

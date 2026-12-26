@@ -16,7 +16,9 @@ contextBridge.exposeInMainWorld('syrudasNative', {
     ipcRenderer.on('syrudas:vertical-status', wrapped)
     return () => ipcRenderer.removeListener('syrudas:vertical-status', wrapped)
   },
-  chooseRecordingFile: (format) => ipcRenderer.invoke('syrudas:recording-choose', format),
+  chooseRecordingFile: (options) => ipcRenderer.invoke('syrudas:recording-choose', options),
+  getRecordingFolder: () => ipcRenderer.invoke('syrudas:recording-folder-get'),
+  setRecordingFolder: () => ipcRenderer.invoke('syrudas:recording-folder-set'),
   startRecording: (config) => ipcRenderer.invoke('syrudas:recording-start', config),
   sendRecordingChunk: (chunk) => ipcRenderer.invoke('syrudas:recording-chunk', chunk),
   sendRecordingVodChunk: (chunk) => ipcRenderer.invoke('syrudas:recording-vod-chunk', chunk),

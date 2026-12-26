@@ -25,6 +25,7 @@ export function useProductionRecording(
     return withHardwareEncoding({ ...encoder, resolution: '1920x1080', bitrate: 24, codec: 'H.264', format: 'mkv' })
   })
   const [status, setStatus] = useState<NativeRecordingStatus>(idleStatus)
+  const [recordingFolder, setRecordingFolder] = useState('')
   const [recordingElapsed, setRecordingElapsed] = useState(0)
   const [recordings, setRecordings] = useState<Recording[]>([])
   const [activeCodec, setActiveCodec] = useState('Ready')
@@ -51,6 +52,22 @@ export function useProductionRecording(
 
   useEffect(() => { localStorage.setItem('emit-recording-settings', JSON.stringify(settings)) }, [settings])
   useEffect(() => { replayDurationRef.current = replayDuration }, [replayDuration])
+
+  // One-click recording: the folder is a saved preference on the native side,
+  // never a modal dialog in the way of the Record button (that dialog could
+  // hide behind other windows and silently never resolve).
+  useEffect(() => {
+    if (!window.syrudasNative?.getRecordingFolder) return
+    void window.syrudasNative.getRecordingFolder()
+      .then((result) => { if (result.folder) setRecordingFolder(result.folder) })
+      .catch(() => {})
+  }, [])
+
+  const chooseRecordingFolder = useCallback(async () => {
+    if (!window.syrudasNative?.setRecordingFolder) return
+    const result = await window.syrudasNative.setRecordingFolder()
+    if (result.folder) setRecordingFolder(result.folder)
+  }, [])
 
   const addFinishedRecording = useCallback((file: NativeRecordingStatus | import('../types/native').RecordingFile) => {
     if (!file.path || file.state === 'error') return
@@ -156,7 +173,7 @@ export function useProductionRecording(
     let token: string | undefined
     let format: RecordingFormat = settings.format
     if (window.syrudasNative) {
-      const selected = await window.syrudasNative.chooseRecordingFile(format)
+      const selected = await window.syrudasNative.chooseRecordingFile({ format, manual: false })
       if (!selected.ok || !selected.token) { if (!selected.canceled && selected.error) toast.error(selected.error); return false }
       token = selected.token
       format = selected.format ?? format
@@ -350,6 +367,7 @@ export function useProductionRecording(
   return {
     settings, setSettings, status, recording, busy, recordingElapsed, recordings, activeCodec,
     startRecording, stopRecording, revealRecording,
+    recordingFolder, chooseRecordingFolder,
     replayEnabled, replayDuration, setReplayDuration, setReplayEnabled, replayBufferedSeconds, replayBytesUsed, replaySaving, saveReplay,
   }
 }

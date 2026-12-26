@@ -170,7 +170,9 @@ interface SyrudasNativeBridge {
   stopVertical: () => Promise<NativeResult>
   reconnectVerticalDestination: (id: string) => Promise<NativeResult>
   onVerticalStatus: (listener: (status: NativeStatus) => void) => () => void
-  chooseRecordingFile: (format: RecordingFormat) => Promise<RecordingSelection>
+  chooseRecordingFile: (options?: { format?: RecordingFormat; manual?: boolean }) => Promise<RecordingSelection>
+  getRecordingFolder: () => Promise<NativeResult & { folder?: string }>
+  setRecordingFolder: () => Promise<NativeResult & { folder?: string; canceled?: boolean }>
   startRecording: (config: NativeRecordingConfig) => Promise<NativeResult>
   sendRecordingChunk: (chunk: ArrayBuffer) => Promise<NativeResult>
   sendRecordingVodChunk: (chunk: ArrayBuffer) => Promise<NativeResult>
