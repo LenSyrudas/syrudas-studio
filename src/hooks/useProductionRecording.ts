@@ -102,10 +102,13 @@ export function useProductionRecording(
     try {
       setStatus((current) => ({ ...current, state: 'stopping', message: 'Finalizing recording' }))
       const type = recorderRef.current?.recorder.mimeType || 'video/webm'
-      await recorderRef.current?.stop()
+      // Main video and VOD audio recorders stop in parallel — serializing them
+      // used to add their flush latencies on top of native finalization.
+      const recorderStopped = recorderRef.current?.stop() ?? Promise.resolve()
       recorderRef.current = null
+      let vodStopped: Promise<void> | undefined
       if (vodRecorderRef.current && vodRecorderRef.current.state !== 'inactive') {
-        await new Promise<void>((resolve) => {
+        vodStopped = new Promise<void>((resolve) => {
           const recorder = vodRecorderRef.current!
           const finish = () => resolve()
           const timeout = window.setTimeout(finish, 3000)
@@ -113,6 +116,7 @@ export function useProductionRecording(
           try { recorder.stop() } catch { clearTimeout(timeout); finish() }
         })
       }
+      await Promise.all([recorderStopped, vodStopped])
       vodRecorderRef.current = null
       recordingVodRef.current = null
       if (window.syrudasNative) {
