@@ -860,3 +860,6 @@ kbd { min-width: 26px; height: 23px; display: inline-grid; place-items: center; 
 .tour-nav-right { display: flex; gap: 8px; }
 .tour-nav .primary-action, .tour-nav .secondary-action { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 6px 12px; }
 .wizard-tour-link { margin-top: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+
+.mix-output-device { gap: 7px; }
+.mix-output-device [data-slot='select-trigger'] { height: 26px; font-size: 9px; }
