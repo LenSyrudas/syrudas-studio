@@ -858,7 +858,7 @@ function App() {
                 {studioMode && <button className="take-transition" disabled={transitioning || programSceneId === studio.activeSceneId} onClick={() => takeTransition()}><Clapperboard size={13} /> Transition</button>}
               </div>
             </div>
-            <AudioMixer sources={studio.sources} levels={studio.audioLevels} onAdd={() => openCapture('audio')} onUpdate={studio.updateSource} onRemove={studio.removeSource} />
+            <AudioMixer sources={studio.sources} levels={studio.audioLevels} outputDevices={studio.audioOutputDevices} outputDeviceId={studio.audioOutputId} onOutputDeviceChange={studio.chooseAudioOutput} onAdd={() => openCapture('audio')} onUpdate={studio.updateSource} onRemove={studio.removeSource} />
           </section>
 
           <aside className="right-panel">

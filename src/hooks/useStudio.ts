@@ -44,6 +44,7 @@ export function useStudio() {
     makeSource('mic-1', 'Microphone', 'microphone', 'No input connected'),
   ])
   const [devices, setDevices] = useState<CaptureDevice[]>([])
+  const [audioOutputDevices, setAudioOutputDevices] = useState<{ id: string; name: string }[]>([])
   const [past, setPast] = useState<Scene[][]>([])
   const [future, setFuture] = useState<Scene[][]>([])
   const [audioLevels, setAudioLevels] = useState<Record<string, number>>({})
@@ -86,12 +87,34 @@ export function useStudio() {
       })
       const desktop = includeDesktop && window.syrudasNative ? await window.syrudasNative.getCaptureSources() : []
       setDevices([...desktop, ...standard])
+      // Playback outputs for the monitor switch (speakers/headphones).
+      setAudioOutputDevices(mediaDevices.filter((device) => device.kind === 'audiooutput').map((device, index) => ({
+        id: device.deviceId || `default-${index}`,
+        name: device.label || `Audio output ${index + 1}`,
+      })))
       return [...desktop, ...standard]
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not enumerate capture devices')
       return []
     }
   }, [])
+
+  // Preferred hardware output for the monitor switches in the mixer. The
+  // stream/record buses are unaffected by this — it's local listening only.
+  const [audioOutputId, setAudioOutputIdState] = useState(() => localStorage.getItem('emit-audio-output') ?? '')
+  const chooseAudioOutput = useCallback(async (deviceId: string) => {
+    setAudioOutputIdState(deviceId)
+    try { localStorage.setItem('emit-audio-output', deviceId) } catch { /* storage is optional */ }
+    try {
+      await mixer.setMonitorSink(deviceId)
+    } catch (error) {
+      toast.warning(error instanceof Error ? error.message : 'Could not set that monitor output')
+    }
+  }, [mixer])
+  useEffect(() => {
+    if (!audioOutputId) return
+    void mixer.setMonitorSink(audioOutputId).catch(() => {})
+  }, [mixer, audioOutputId])
 
   useEffect(() => {
     const initial = window.setTimeout(() => void refreshDevices(false), 0)
@@ -539,6 +562,7 @@ export function useStudio() {
     updateLayer, beginLayerChange, endLayerChange, addLayer, deleteLayer, reorderLayer, copyLayer, pasteLayer,
     addScene, duplicateScene, renameScene, deleteScene, reorderScene, connectCamera, connectScreen, connectGame, connectAppAudio, connectMicrophone, updateSource, disconnectSource, removeSource, addSourceToScene, addImage, addMedia,
     getProgramAudioStream, getVerticalAudioStream, getVodAudioStream, resolveAudioMix, restoreProject, addExtensionLayers, removeExtensionLayers, patchLayerEverywhere, applyTheme,
+    audioOutputId, audioOutputDevices, chooseAudioOutput,
     micLevel, audioLevels, micVolume, setMicVolume, undo, redo, canUndo: past.length > 0, canRedo: future.length > 0,
   }
 }

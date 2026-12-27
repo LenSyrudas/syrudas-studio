@@ -224,6 +224,18 @@ export class AudioMixerEngine {
     }))
   }
 
+  /**
+   * Route monitor (local listen) playback to a specific hardware output
+   * device (headphones, speakers, a capture HDMI loopback, …).
+   * Only the local monitoring path changes: the program/vertical/VOD mixes
+   * feeding dest encoders are unaffected. Empty string restores OS default.
+   */
+  async setMonitorSink(deviceId: string): Promise<void> {
+    const context = this.ensureContext() as AudioContext & { setSinkId?: (id: string) => Promise<void> }
+    if (!context.setSinkId) throw new Error('This environment cannot pick a monitor output device')
+    await context.setSinkId(deviceId)
+  }
+
   getProgramStream() {
     return this.mix?.stream ?? null
   }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AudioLines, Mic, MonitorUp, Plus, SlidersHorizontal, Trash2, Volume2, VolumeX, Headphones } from 'lucide-react'
 import { Slider } from './ui/slider'
 import { Switch } from './ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import type { MediaSource } from '../types/studio'
 
 /** Channel title: shows the source name; double-click to rename it in place. */
@@ -23,12 +24,16 @@ function ChannelName({ source, onUpdate }: { source: MediaSource; onUpdate: (id:
 interface AudioMixerProps {
   sources: MediaSource[]
   levels: Record<string, number>
+  /** Playback devices for the local monitor path (unchanged for stream/record). */
+  outputDevices?: { id: string; name: string }[]
+  outputDeviceId?: string
+  onOutputDeviceChange?: (id: string) => Promise<void> | void
   onAdd: () => void
   onUpdate: (id: string, patch: Partial<MediaSource>) => void
   onRemove: (id: string) => void
 }
 
-export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: AudioMixerProps) {
+export function AudioMixer({ sources, levels, outputDevices, outputDeviceId, onOutputDeviceChange, onAdd, onUpdate, onRemove }: AudioMixerProps) {
   const [expanded, setExpanded] = useState<string | null>(null)
   const audioSources = sources.filter((source) => source.stream?.getAudioTracks().length)
 
@@ -64,6 +69,7 @@ export function AudioMixer({ sources, levels, onAdd, onUpdate, onRemove }: Audio
           )
         })}
         {!audioSources.length && <button className="mixer-empty" onClick={onAdd}><Plus size={18} /><span>Add a microphone or display with audio</span></button>}
+        {onOutputDeviceChange && outputDevices && outputDevices.length > 0 && <div className="mix-output mix-output-device" title="Hardware playback device for the Monitor switch on each source. Stream and recording mixes are unaffected."><Headphones size={12} /><span>Listen on</span><Select value={outputDeviceId ?? ''} onValueChange={(value) => void onOutputDeviceChange(value)}><SelectTrigger><SelectValue placeholder="System default output" /></SelectTrigger><SelectContent><SelectItem value="">System default output</SelectItem>{outputDevices.map((device) => <SelectItem key={device.id} value={device.id}>{device.name}</SelectItem>)}</SelectContent></Select></div>}
         <div className="mix-output"><span>MIXES</span><b>Program · Vertical · VOD</b><small>Control what each destination hears</small></div>
       </div>
     </section>
