@@ -113,9 +113,9 @@ export function RulesPanel({ rules, scenes, verticalScenes, sources, onSave, onD
                   <SelectContent>{TRIGGER_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
                 </Select>
                 {editing.trigger.type === 'scene.changed' && (
-                  <Select value={editing.trigger.sceneId ?? ''} onValueChange={(sceneId) => patch({ trigger: { ...editing.trigger, sceneId: sceneId || undefined } })}>
+                  <Select value={editing.trigger.sceneId ?? '__any-scene__'} onValueChange={(sceneId) => patch({ trigger: { ...editing.trigger, sceneId: sceneId === '__any-scene__' ? undefined : sceneId } })}>
                     <SelectTrigger><SelectValue placeholder="Any scene" /></SelectTrigger>
-                    <SelectContent><SelectItem value="">Any scene</SelectItem>{allScenes.map((scene) => <SelectItem key={scene.id} value={scene.id}>{scene.name}</SelectItem>)}</SelectContent>
+                    <SelectContent><SelectItem value="__any-scene__">Any scene</SelectItem>{allScenes.map((scene) => <SelectItem key={scene.id} value={scene.id}>{scene.name}</SelectItem>)}</SelectContent>
                   </Select>
                 )}
                 {editing.trigger.type === 'timer.interval' && (
