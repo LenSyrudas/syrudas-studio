@@ -398,6 +398,7 @@ export class NativeEncoder {
   }
 
   async stop() {
+    const t0 = Date.now()
     const child = this.process
     if (!child) {
       await this.outputManager?.stop()
@@ -405,7 +406,7 @@ export class NativeEncoder {
       const failed = this.state === 'error' || recording?.state === 'error'
       if (!failed) this.state = 'stopped'
       this.secrets = []
-      return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording }
+      return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording, timings: { stopMs: Date.now() - t0, exitMs: 0, finalizeMs: 0 } }
     }
     this.stopping = true
     this.state = 'stopping'
@@ -428,11 +429,12 @@ export class NativeEncoder {
       timer.unref?.()
     })
     await Promise.race([this.exitPromise, hardStop])
+    const tExit = Date.now()
     clearTimeout(timeout)
     const recording = await this.finalizeRecording(this.state === 'error' ? 'error' : 'stopped')
     const failed = this.state === 'error' || recording?.state === 'error'
     this.secrets = []
-    return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording }
+    return { ok: !failed, error: failed ? recording?.message ?? 'The encoder stopped with an error' : undefined, recording, timings: { stopMs: Date.now() - t0, exitMs: tExit - t0, finalizeMs: Date.now() - tExit } }
   }
 
   kill() {

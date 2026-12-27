@@ -607,7 +607,9 @@ ipcMain.handle('syrudas:recording-vod-chunk', async (_event, chunk) => {
 ipcMain.handle('syrudas:recording-stop', async () => {
   try {
     diag('recording', 'stop', { chunks: recChunkCount, slowWrites: recSlowWrites })
-    return await withStopDeadline(recordingEncoder.stop(), 'Finalizing the recording')
+    const result = await withStopDeadline(recordingEncoder.stop(), 'Finalizing the recording')
+    if (result?.timings) diag('recording', 'stop timings (ms)', { ...result.timings, chunks: recChunkCount, slowWrites: recSlowWrites })
+    return result
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'The recording could not be finalized' }
   }
