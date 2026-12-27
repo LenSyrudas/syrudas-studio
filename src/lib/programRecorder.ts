@@ -21,18 +21,15 @@ export function createProgramRecorder(
     : mirrorCanvas(canvas, width, height)
   const stream = mirror.canvas.captureStream(settings.fps)
   audioStream?.getAudioTracks().forEach((track) => stream.addTrack(track))
-  // Recording/replay intermediates use VP8 first: it is substantially cheaper
-  // on the CPU than VP9, which otherwise competes with the running game for
-  // cores (visible as frame hitching). The native output still goes through
-  // the GPU encoder, so final quality is unaffected. Streaming keeps its own
-  // encoder path untouched.
-  const mimeType = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+  // Intermediates stay VP9: on this Chromium/Windows path it benchmarks
+  // better than the VP8 experiment (which visibly increased game stutter in
+  // the field). No other encoding changes — native output still goes through
+  // the GPU's H.264 hardware encoder.
+  const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
     .find((type) => MediaRecorder.isTypeSupported(type)) ?? ''
   const recorder = new MediaRecorder(stream, {
     ...(mimeType ? { mimeType } : {}),
-    // Intermediate bitrate follows the recording settings (previous floor of
-    // 24 Mbps was pure extra VP9 CPU for little visible gain before NVENC).
-    videoBitsPerSecond: Math.min(60_000_000, Math.max(12_000_000, settings.bitrate * 1_000_000)),
+    videoBitsPerSecond: Math.min(100_000_000, Math.max(24_000_000, settings.bitrate * 1_500_000)),
     audioBitsPerSecond: settings.audioBitrate * 1000,
   })
   recorder.ondataavailable = (event) => { if (event.data.size) onChunk(event.data) }

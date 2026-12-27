@@ -129,10 +129,12 @@ export class DestinationOutputManager {
         : ['-analyzeduration', '0', '-probesize', '100000']),
       '-f', 'mpegts', '-i', 'pipe:0',
       '-map', '0:v:0', ...(carryVod ? ['-map', '0:a?'] : ['-map', '0:a:0?']), '-c', 'copy', '-flush_packets', '1',
-      // MP4 finalization cost lives in movflags: +frag_keyframe rewrites the WHOLE
-      // recording on close to move moov to the front (a full second file pass,
-      // tens of seconds on big clips). Fragmented MP4 has no such pass — it
-      // finalizes like MKV and still plays back with proper fast-start hints.
+      // Keep the proven +faststart MP4 layout (widest player compatibility).
+      // The fragmentation experiment is reverted — field reports got worse
+      // rather than better, so the known-good path stays.
+      // One output only: copy the hardware-encoded transport stream. (A
+      // duplicated -y/-f/format/url pair here made FFmpeg also emit a default
+      // libx264/libvorbis re-encode into the same file.)
       ...(localFile ? ['-y', ...(format === 'mp4' ? ['-movflags', '+faststart'] : []), '-f', format, output.url] : ['-rw_timeout', '10000000', '-f', 'flv', output.url]),
     ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe', 'pipe'] })
     output.process = child

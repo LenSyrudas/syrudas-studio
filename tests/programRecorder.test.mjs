@@ -48,12 +48,12 @@ test('normal recorder stop finalizes and stops only capture video tracks', async
   assert.equal(stream.tracks[0].stopped, true)
 })
 
-test('recording prefers a cheap VP8 intermediate with a settings-derived bitrate', () => {
+test('recording keeps the proven VP9 intermediate with the known bitrate scaling', () => {
   const { program } = setup()
-  // VP8 keeps MediaRecorder off the game's CPU budget; NVENC still does the
-  // final encode. Floor of 12 Mbps even when configured lower.
-  assert.equal(program.recorder.opts.mimeType, 'video/webm;codecs=vp8,opus')
-  assert.equal(program.recorder.opts.videoBitsPerSecond, 12_000_000)
+  // VP8 showed worse in-game stutter than VP9 in the field; no experimental
+  // codec swing sits on the recording path.
+  assert.equal(program.recorder.opts.mimeType, 'video/webm;codecs=vp9,opus')
+  assert.equal(program.recorder.opts.videoBitsPerSecond, 24_000_000)
 })
 
 test('a stalled recorder cannot block native finalization indefinitely', async (t) => {
